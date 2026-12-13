@@ -1,0 +1,10 @@
+node_modules/
+coverage/
+test-results/
+playwright-report/
+.perf/
+*.log
+.DS_Store
+.vscode/
+.idea/
+*.tsbuildinfo
