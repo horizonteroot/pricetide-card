@@ -30,6 +30,7 @@ export default tseslint.config(
         location: 'readonly',
         URLSearchParams: 'readonly',
         customElements: 'readonly',
+        HTMLElement: 'readonly',
         PerformanceObserver: 'readonly',
         Buffer: 'readonly',
         XMLSerializer: 'readonly',

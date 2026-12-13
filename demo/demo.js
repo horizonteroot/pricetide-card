@@ -4,6 +4,7 @@
 //   at=HH:MM (freeze the clock at that time)   tomorrow=0   quarter=1
 //   hidden=1 (card kept off-screen)   hz=1 (hass updates per second)
 import { createHass, nextHass } from './mock.js';
+import './icons.js';
 
 const q = new URLSearchParams(location.search);
 const at = q.get('at');

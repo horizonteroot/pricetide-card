@@ -1,18 +1,23 @@
-import { html, render, type TemplateResult } from 'lit/html.js';
-import type { CardConfig, Day, HomeAssistant } from './types';
+import { html, nothing, render, svg } from 'lit/html.js';
+import type { CardConfig, Day, HomeAssistant, LayoutName } from './types';
 import { GRID, type GridOptions, normalize } from './config';
 import { buildModel, buildStatic, type History, type Model, type Pair, type Static } from './model';
 import { fillPast } from './timeline';
 import { parseUnit } from './adapters';
 import { loadHistory } from './history';
 import { langOf, say } from './i18n';
-import { everyMinute } from './ticker';
+import { everyMinute, onFrame } from './ticker';
 import { liteMode, unwatch } from './perf';
+import { pickLayout } from './layout';
 import { barsGeom, xOf } from './views/bars';
-import { type Ctx, renderFull } from './render';
+import { needle, selArc } from './views/dial';
+import { body, type Ctx, type Detail } from './render';
 import { styles } from './styles';
 
 export const VERSION = '0.1.0';
+
+const VIEW_KEY = 'pricetide-view';
+const chunks: Record<string, Promise<any>> = {};
 
 /**
  * The card is a plain custom element that renders with lit-html. It has no
@@ -20,13 +25,127 @@ export const VERSION = '0.1.0';
  * hass object that does not touch the configured entities costs nothing.
  */
 export class PriceTideCard extends HTMLElement {
+  /** Loads a lazy chunk that sits next to this file. Tests replace it. */
+  static load = (name: string): Promise<any> => {
+    // Same folder as this file, whatever query string HACS adds to it.
+    const here = import.meta.url.split('?')[0];
+    return import(
+      /* @vite-ignore */ here.slice(0, here.lastIndexOf('/') + 1) + 'pricetide-' + name + '.js'
+    );
+  };
+
+  /** Set to "grid" by Home Assistant when the dashboard fixes the card height. */
+  layout?: string;
+  hasUpdated = false;
+  /** Number of renders, used by tests and the benchmark. */
+  renders = 0;
+
   private _pending = false;
   private _done: Promise<void> = Promise.resolve();
-  hasUpdated = false;
+  private _config?: CardConfig;
+  private _hass?: HomeAssistant;
+  private _s?: Static;
+  private _m?: Model;
+  private _series: string[] = [];
+  private _live: string[] = [];
+  private _hist?: History;
+  private _histDay = 0;
+  private _inView = true;
+  private _stop?: () => void;
+  private _io?: IntersectionObserver;
+  private _ro?: ResizeObserver;
+  private _lite = false;
+  private _arrived = false;
+  private _switched = false;
+  private _more = false;
+  private _w = 0;
+  private _auto?: LayoutName;
+  private _view?: string;
+  private _detail?: Detail;
+  /** Highlighted time range [start, end]. */
+  private _sel?: [number, number];
+  private _refs: Record<string, HTMLElement | SVGElement | null> = {};
+  private _ctx?: Ctx;
 
   constructor() {
     super();
     this.attachShadow({ mode: 'open' });
+  }
+
+  static getStubConfig(hass?: HomeAssistant): Partial<CardConfig> {
+    const ids = Object.keys((hass && hass.states) || {});
+    const hit = ids.find((id) => hass!.states[id].attributes.price_00h !== undefined);
+    return { entity: hit || 'sensor.pvpc' };
+  }
+
+  static getConfigElement(): HTMLElement {
+    PriceTideCard.chunk('editor');
+    return document.createElement('pricetide-card-editor');
+  }
+
+  /** Load a chunk once and hand it the rendering primitives it needs. */
+  static chunk(name: string): Promise<any> {
+    return (chunks[name] =
+      chunks[name] ||
+      PriceTideCard.load(name).then((mod) => mod.default({ html, svg, nothing, render, onFrame })));
+  }
+
+  setConfig(raw: Partial<CardConfig>): void {
+    const c = normalize(raw);
+    this._config = c;
+    this._series = [
+      c.entity,
+      c.entity_injection,
+      c.solar_forecast_today,
+      c.solar_forecast_tomorrow,
+      c.solar_forecast_today && c.sun_entity,
+    ].filter(Boolean) as string[];
+    this._live = [c.power_entity, c.energy_entity, c.export_energy_entity].filter(
+      Boolean,
+    ) as string[];
+    this._s = this._m = undefined;
+    this._histDay = 0;
+    this._view = undefined;
+    this._setLite();
+    if (this._hass) this._refresh(true);
+    this.requestUpdate();
+  }
+
+  set hass(hass: HomeAssistant) {
+    const old = this._hass;
+    this._hass = hass;
+    if (!this._config) return;
+    // Only the configured entities matter, compared by state object reference.
+    if (!old || old.locale !== hass.locale || old.themes !== hass.themes) {
+      this._refresh(true);
+      this.requestUpdate();
+      return;
+    }
+    for (const id of this._series)
+      if (old.states[id] !== hass.states[id]) {
+        this._refresh(true);
+        return;
+      }
+    // Live values are only written while the card is visible.
+    if (this._detail && this._stop)
+      for (const id of this._live)
+        if (old.states[id] !== hass.states[id]) {
+          this._patch();
+          return;
+        }
+  }
+
+  get hass(): HomeAssistant {
+    return this._hass!;
+  }
+
+  getCardSize(): number {
+    return this.getGridOptions().rows;
+  }
+
+  getGridOptions(): GridOptions {
+    const l = this._config ? this._config.layout : 'auto';
+    return GRID[l === 'auto' ? 'medium_plus' : l];
   }
 
   /** Batch renders in a microtask. */
@@ -36,9 +155,9 @@ export class PriceTideCard extends HTMLElement {
     this._done = Promise.resolve().then(() => {
       this._pending = false;
       if (!this.isConnected) return;
-      render(this.render(), this.shadowRoot!);
+      render(this._render(), this.shadowRoot!);
       this.hasUpdated = true;
-      this.updated();
+      this._updated();
     });
   }
 
@@ -46,68 +165,7 @@ export class PriceTideCard extends HTMLElement {
     return this._done;
   }
 
-  private _config?: CardConfig;
-  private _hass?: HomeAssistant;
-  private _s?: Static;
-  private _m?: Model;
-  private _ids: string[] = [];
-  private _hist?: History;
-  private _histDay = 0;
-  private _stop?: () => void;
-  private _io?: IntersectionObserver;
-  private _lite = false;
-  private _arrived = false;
-  /** Highlighted time range [start, end]. */
-  private _sel?: [number, number];
-  private _refs: Record<string, HTMLElement | SVGElement | null> = {};
-  /** Number of renders, used by tests and the benchmark. */
-  renders = 0;
-
-  static getStubConfig(hass?: HomeAssistant): Partial<CardConfig> {
-    const ids = Object.keys((hass && hass.states) || {});
-    const hit = ids.find((id) => hass!.states[id].attributes.price_00h !== undefined);
-    return { entity: hit || 'sensor.pvpc' };
-  }
-
-  setConfig(raw: Partial<CardConfig>): void {
-    const c = normalize(raw);
-    this._config = c;
-    this._ids = [c.entity, c.entity_injection].filter(Boolean) as string[];
-    this._s = this._m = undefined;
-    this._histDay = 0;
-    this._setLite();
-    if (this._hass) this._refresh(true);
-  }
-
-  set hass(hass: HomeAssistant) {
-    const old = this._hass;
-    this._hass = hass;
-    if (!this._config) return;
-    // Only the configured entities matter, compared by state object reference.
-    let changed = !old || old.locale !== hass.locale || old.themes !== hass.themes;
-    if (!changed)
-      for (const id of this._ids) if (old!.states[id] !== hass.states[id]) changed = true;
-    if (changed) {
-      if (old && (old.locale !== hass.locale || old.themes !== hass.themes)) this.requestUpdate();
-      this._refresh(true);
-    }
-  }
-
-  get hass(): HomeAssistant {
-    return this._hass!;
-  }
-
-  getCardSize(): number {
-    return this._config && this._config.layout !== 'auto' ? GRID[this._config.layout].rows : 4;
-  }
-
-  getGridOptions(): GridOptions {
-    const l = this._config ? this._config.layout : 'auto';
-    return GRID[l === 'auto' ? 'medium_plus' : l];
-  }
-
   connectedCallback(): void {
-    this.requestUpdate();
     document.addEventListener('visibilitychange', this._onVisibility);
     if (typeof IntersectionObserver === 'function') {
       this._io = new IntersectionObserver((entries) => {
@@ -116,18 +174,41 @@ export class PriceTideCard extends HTMLElement {
       });
       this._io.observe(this);
     }
+    if (typeof ResizeObserver === 'function') {
+      // Layout is only ever read here.
+      this._ro = new ResizeObserver((entries) => {
+        const r = entries[entries.length - 1].contentRect;
+        this._onResize(r.width, r.height);
+      });
+      this._ro.observe(this);
+    }
     this._onVisibility();
+    this.requestUpdate();
   }
 
   disconnectedCallback(): void {
     document.removeEventListener('visibilitychange', this._onVisibility);
     if (this._io) this._io.disconnect();
-    this._io = undefined;
+    if (this._ro) this._ro.disconnect();
+    this._io = this._ro = undefined;
     this._sleep();
     unwatch(this._onPerf);
   }
 
-  private _inView = true;
+  private _onResize(w: number, h: number): void {
+    if (!w) return;
+    const cfg = this._config;
+    const before = this._layoutName + (w < 400) + (w >= 720);
+    this._w = w;
+    if (cfg && cfg.layout === 'auto')
+      this._auto = pickLayout(w, h, this.layout === 'grid', this._auto);
+    if (before !== this._layoutName + (w < 400) + (w >= 720)) this.requestUpdate();
+  }
+
+  private get _layoutName(): LayoutName {
+    const l = this._config ? this._config.layout : 'auto';
+    return l === 'auto' ? this._auto || 'medium_plus' : l;
+  }
 
   private _onVisibility = (): void => {
     const visible = this.isConnected && this._inView && document.visibilityState !== 'hidden';
@@ -176,19 +257,24 @@ export class PriceTideCard extends HTMLElement {
     );
   };
 
+  /** One history request per day: missing past prices and today's energy. */
   private _needHistory(s: Static, now: number): void {
     const hass = this._hass!;
+    const cfg = this._config!;
     const today = s.days[0] || s.inj[0];
     if (!today || this._histDay === today.start || !hass.callWS) return;
-    const missing = [s.days[0], s.inj[0]].some(
+    const gaps = [s.days[0], s.inj[0]].some(
       (d) => d && d.v.some((x, i) => isNaN(x) && d.start + i * d.res * 60000 < now),
     );
-    if (!missing) return;
+    const energy = [cfg.energy_entity, cfg.export_energy_entity].filter(Boolean) as string[];
+    if (!gaps && !(energy.length && this._layoutName === 'full')) return;
     this._histDay = today.start;
-    loadHistory(hass, this._ids, today.start).then(
+    const ids = [cfg.entity, cfg.entity_injection, ...energy].filter(Boolean) as string[];
+    loadHistory(hass, ids, today.start).then(
       (h) => {
         this._hist = h;
         if (this._hass) this._refresh(true);
+        this._patch();
       },
       () => undefined,
     );
@@ -200,10 +286,10 @@ export class PriceTideCard extends HTMLElement {
     const cfg = this._config;
     if (!hass || !cfg) return;
     const prevS = this._s;
-    const s = series || !prevS ? buildStatic(cfg, hass, now, prevS, this._fill) : prevS;
-    if (s !== prevS) this._needHistory(s, now);
+    const s =
+      series || !prevS ? buildStatic(cfg, hass, now, prevS, this._fill, this._detail) : prevS;
     const prevM = this._m;
-    const m = buildModel(s, cfg, now, this._tz, prevM);
+    const m = buildModel(s, cfg, now, this._tz, prevM, this._detail);
     if (
       prevS &&
       s !== prevS &&
@@ -216,53 +302,114 @@ export class PriceTideCard extends HTMLElement {
       this._arrived = true;
     this._s = s;
     this._m = m;
-    const light = !(hass.themes && hass.themes.darkMode !== false);
+    this._needHistory(s, now);
+    const light = !!hass.themes && hass.themes.darkMode === false;
     if (light !== this.hasAttribute('light')) this.toggleAttribute('light', light);
     if (m !== prevM || !this.hasUpdated) this.requestUpdate();
     else this._patch();
   }
 
   private _onClick = (ev: Event): void => {
-    const el = (ev.target as HTMLElement).closest('[data-s]') as HTMLElement | null;
+    const target = ev.target as HTMLElement;
+    const el = target.closest('[data-v],[data-act],[data-s]') as HTMLElement | null;
     if (!el) return;
-    const s = +el.dataset.s!;
-    const e = +el.dataset.e!;
-    this._sel = this._sel && this._sel[0] === s && this._sel[1] === e ? undefined : [s, e];
-    this._patch();
+    const d = el.dataset;
+    if (d.v) {
+      if (d.v === this._view) return;
+      this._view = d.v;
+      this._switched = true;
+      try {
+        localStorage.setItem(VIEW_KEY, d.v);
+      } catch {
+        // Storage can be blocked; the choice then lasts until reload.
+      }
+      this.requestUpdate();
+    } else if (d.act === 'more') {
+      this._more = !this._more;
+      this.requestUpdate();
+    } else if (d.act) {
+      if (this._detail && this._ctx) this._detail.act(this._ctx, el, this);
+    } else {
+      const s = +d.s!;
+      const e = +d.e!;
+      this._sel = this._sel && this._sel[0] === s && this._sel[1] === e ? undefined : [s, e];
+      this._patch();
+    }
   };
 
-  protected render(): TemplateResult {
+  private _need(name: string): void {
+    PriceTideCard.chunk(name).then(
+      (mod) => {
+        if (name === 'detail' && !this._detail) {
+          this._detail = mod;
+          this._s = this._m = undefined;
+          this._refresh(true);
+          this.requestUpdate();
+        }
+      },
+      () => undefined,
+    );
+  }
+
+  private _render(): unknown {
     this.renders++;
     const cfg = this._config;
     const m = this._m;
-    if (!cfg || !m || !this._hass) return html``;
+    const hass = this._hass;
+    if (!cfg || !m || !hass || (cfg.layout === 'auto' && !this._auto && this._ro)) return nothing;
+    if (!this._view) {
+      let stored: string | null = null;
+      try {
+        stored = localStorage.getItem(VIEW_KEY);
+      } catch {
+        // Ignore blocked storage.
+      }
+      this._view = stored === 'bars' || stored === 'dial' ? stored : cfg.default_view;
+    }
+    const layout = this._layoutName;
+    // Appliances, solar and spending live in the detail chunk.
+    if (
+      !this._detail &&
+      (layout === 'full' ||
+        ((cfg.appliances.length || cfg.solar_forecast_today) &&
+          layout !== 'chip' &&
+          layout !== 'small' &&
+          layout !== 'medium'))
+    )
+      this._need('detail');
     const c: Ctx = {
       m,
       cfg,
-      lang: langOf((this._hass.locale && this._hass.locale.language) || this._hass.language),
+      hass,
+      lang: langOf((hass.locale && hass.locale.language) || hass.language),
       tz: this._tz,
-      layout: 'full',
+      layout,
+      view: this._view,
       lite: this._lite,
-      narrow: false,
+      narrow: !!this._w && this._w < 400,
+      wide: this._w >= 720,
+      more: this._more,
       arrived: this._arrived,
+      switched: this._switched,
       g: barsGeom(m.s, cfg, this._tz),
+      detail: this._detail,
+      hist: this._hist,
     };
     this._ctx = c;
+    const cls = `${layout} ${cfg.style}${this._lite ? ' lite' : ''}${c.narrow ? ' narrow' : ''}${c.wide ? ' wide' : ''}${this.layout === 'grid' ? '' : ' auto'}`;
     return html`<style>
-        ${styles}</style
-      ><ha-card class="full auto ${cfg.style} ${this._lite ? 'lite' : ''}" @click=${this._onClick}
-        >${renderFull(c)}</ha-card
-      >`;
+        ${styles}${this._detail ? this._detail.css : ''}
+      </style>
+      <ha-card class=${cls} @click=${this._onClick}>${body(c)}</ha-card>`;
   }
 
-  private _ctx?: Ctx;
-
-  protected updated(): void {
+  private _updated(): void {
     const root = this.shadowRoot!;
     const refs: Record<string, HTMLElement | SVGElement | null> = {};
-    for (const id of ['hl', 'sl', 'tw', 'now', 'sel']) refs[id] = root.getElementById(id);
+    for (const id of ['hl', 'sl', 'tw', 'ts', 'now', 'sel', 'nd', 'dsel'])
+      refs[id] = root.getElementById(id);
     this._refs = refs;
-    this._arrived = false;
+    this._arrived = this._switched = false;
     this._patch();
   }
 
@@ -270,30 +417,38 @@ export class PriceTideCard extends HTMLElement {
   private _patch(): void {
     const c = this._ctx;
     const m = this._m;
-    if (!c || !m) return;
+    if (!c || !m || !this.hasUpdated) return;
+    c.hass = this._hass!;
+    c.hist = this._hist;
     const r = this._refs;
     const text = (id: string, value: string): void => {
       const el = r[id];
       if (el && el.textContent !== value) el.textContent = value;
     };
-    const st = this._hass!.states[c.cfg.entity];
+    const st = c.hass.states[c.cfg.entity];
     const dead = !st || st.state === 'unavailable';
-    text('hl', dead ? say(c.lang, { k: 'unavailable' }) : say(c.lang, m.head, c.tz));
-    text('sl', say(c.lang, m.sub, c.tz));
+    const short = c.layout === 'medium_plus';
+    text('hl', dead ? say(c.lang, { k: 'unavailable' }) : say(c.lang, m.head, c.tz, short));
+    text('sl', say(c.lang, m.sub, c.tz, short));
     text('tw', say(c.lang, m.sub, c.tz));
+    text('ts', say(c.lang, m.sub, c.tz, true));
     const now = r.now as HTMLElement | null;
     if (now) {
       const x = m.days[0] ? (xOf(m.s, c.g, m.now) / c.g.w) * 100 : -1;
       now.style.transform = `translateX(${x.toFixed(3)}%)`;
       now.style.opacity = x < 0 ? '0' : '';
     }
+    const nd = r.nd as SVGElement | null;
+    if (nd) nd.style.transform = `rotate(${needle(m).toFixed(2)}deg)`;
+    const range = this._sel;
     const sel = r.sel;
     if (sel) {
-      const range = this._sel;
       const x0 = range ? xOf(m.s, c.g, range[0]) : 0;
       sel.setAttribute('x', String(x0));
       sel.setAttribute('width', String(range ? Math.max(0, xOf(m.s, c.g, range[1]) - x0) : 0));
     }
+    if (r.dsel) r.dsel.setAttribute('d', range ? selArc(m, range[0], range[1]) : '');
+    if (c.detail) c.detail.patch(c, this.shadowRoot!);
   }
 }
 

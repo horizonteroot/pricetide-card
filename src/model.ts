@@ -7,6 +7,22 @@ import { readPrices } from './adapters';
 import { buildDays, slotAt } from './timeline';
 import { anomalies, type DayExtremes, type Extreme, extremes, levels, NO_LEVEL } from './compute';
 import { headline, type PhraseInput, type Text, tomorrowText } from './phrase';
+import type { Solar } from './solar';
+import type { Win } from './windows';
+
+/**
+ * Calculations that live in the lazy detail chunk (solar and appliance
+ * windows). Without them the model simply has no solar data and no windows.
+ */
+export interface Extras {
+  solar(
+    days: Pair<Day | null>,
+    cfg: CardConfig,
+    hass: HomeAssistant,
+    tz?: string,
+  ): { key: string; sol: Pair<Solar | null> };
+  windows(s: Static, cfg: CardConfig, now: number, tz?: string): (Win | undefined)[];
+}
 
 export type Pair<T> = [T, T];
 
@@ -20,6 +36,8 @@ export interface Static {
   inj: Pair<Day | null>;
   injMax: Pair<Extreme | undefined>;
   anom: Pair<Int8Array | null>;
+  /** Effective price and solar slots per day, when a forecast is configured. */
+  sol: Pair<Solar | null>;
   currency: string;
   /** Highest value on the chart scale. */
   hi: number;
@@ -39,6 +57,8 @@ export interface Model extends Static {
   anomaly: number;
   injPrice: number;
   ext: Pair<DayExtremes | undefined>;
+  /** Best window per configured appliance. */
+  wins: (Win | undefined)[];
   head: Text;
   sub: Text;
 }
@@ -60,6 +80,7 @@ export function buildStatic(
   now: number,
   prev?: Static,
   fill?: (days: Pair<Day | null>, entity: string) => void,
+  extras?: Extras,
 ): Static {
   const tz = hass.config && hass.config.time_zone;
   const fallback = (hass.config && hass.config.currency) || '€';
@@ -87,7 +108,9 @@ export function buildStatic(
     fill(days, cfg.entity);
     if (cfg.entity_injection) fill(inj, cfg.entity_injection);
   }
+  const solar = extras ? extras.solar(days, cfg, hass, tz) : undefined;
   const key =
+    (solar ? solar.key : '') +
     (days[0] ? days[0].start + ':' + days[0].res + ':' + days[0].v.join() : signature(runs)) +
     '#' +
     (days[1] ? days[1].v.join() : '') +
@@ -121,6 +144,7 @@ export function buildStatic(
       return e ? e.max : undefined;
     }) as Pair<Extreme | undefined>,
     anom: [all && days[0] ? all.subarray(0, n0) : null, all && days[1] ? all.subarray(n0) : null],
+    sol: solar ? solar.sol : [null, null],
     currency: (runs[0] && runs[0].currency) || fallback,
     hi: hi || 1,
     lo,
@@ -134,6 +158,7 @@ export function buildModel(
   now: number,
   tz?: string,
   prev?: Model,
+  extras?: Extras,
 ): Model {
   const today = s.days[0];
   const idx = today ? slotAt(today, now) : -1;
@@ -167,6 +192,7 @@ export function buildModel(
     s,
     now,
     idx,
+    wins: extras ? extras.windows(s, cfg, now, tz) : [],
     price,
     level: s.lv[0] && idx >= 0 ? s.lv[0][idx] : NO_LEVEL,
     trend: isNaN(next) || isNaN(price) || next === price ? 0 : next > price ? 1 : -1,

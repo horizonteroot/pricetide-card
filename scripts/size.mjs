@@ -18,7 +18,11 @@ for (const file of readdirSync('dist').sort()) {
   if (!isCore) {
     const text = src.toString();
     if (text.includes(CORE)) problems.push('references the core file');
-    if (/(^|[;}\s])import\s*[{"'*\w]/.test(text) || /\bfrom\s*["']/.test(text))
+    // Static import/export-from statements (dynamic import() is fine).
+    if (
+      /(^|[;}\n])\s*import\s*(["'{*]|[\w$]+\s*(,|from\b))/.test(text) ||
+      /\bexport\s*[{*][^;]*\bfrom\s*["']/.test(text)
+    )
       problems.push('has a static import');
   }
   if (problems.length) failed = true;

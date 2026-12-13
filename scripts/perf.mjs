@@ -78,7 +78,10 @@ const fpsProbe = (animate) =>
     requestAnimationFrame(step);
   });
 
-for (const scene of SCENES) {
+const only = process.env.PERF_SCENE;
+const log = (...a) => process.env.PERF_DEBUG && console.log(...a);
+
+for (const scene of SCENES.filter((s) => !only || s.name === only)) {
   for (const mode of ['full', 'lite', 'hidden']) {
     const page = await browser.newPage({ viewport: { width: scene.width, height: scene.height } });
     await page.addInitScript(instrument);
@@ -89,6 +92,7 @@ for (const scene of SCENES) {
     page.on('pageerror', (e) => errors.push(e.message));
     const query = `${scene.query}&mode=${mode === 'hidden' ? 'full' : mode}${mode === 'hidden' ? '&hidden=1' : ''}`;
     await page.goto(base + '?' + query);
+    log('loaded', query);
     await page.waitForFunction(
       () => window.__demo && window.__demo.cards.every((c) => c.hasUpdated),
     );
@@ -100,12 +104,15 @@ for (const scene of SCENES) {
       const get = (name) => metrics.find((m) => m.name === name).value;
       return { script: get('ScriptDuration'), heap: get('JSHeapUsedSize'), at: get('Timestamp') };
     };
+    log('settled');
     const before = await metrics();
+    log('measuring');
     await page.evaluate(() => (window.__perf.counting = true));
     await page.waitForTimeout(SECONDS * 1000);
     const stats = await page.evaluate(() => ((window.__perf.counting = false), window.__perf));
     const after = await metrics();
 
+    log('measured');
     let fps = null;
     if (mode === 'full') fps = await page.evaluate(fpsProbe, scene.animate);
     const nodes = await page.evaluate(() => {
@@ -117,6 +124,7 @@ for (const scene of SCENES) {
       };
       return window.__demo.cards.map((c) => count(c.shadowRoot));
     });
+    log('fps', fps);
     await page.close();
 
     const row = {

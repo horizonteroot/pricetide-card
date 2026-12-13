@@ -10,6 +10,11 @@ import { buildModel, buildStatic } from '../src/model';
 import { barsGeom } from '../src/views/bars';
 import { D0, H, hass, quarterList, TZ } from '../test/helpers';
 import { benchConfig, benchExtras } from './scenario';
+import createDetail from '../src/chunks/detail';
+import { html, nothing } from 'lit/html.js';
+import { onFrame } from '../src/ticker';
+
+const detail = createDetail({ html, nothing, onFrame });
 
 const NOW = D0 + 17.5 * H;
 
@@ -55,8 +60,8 @@ describe('benchmark', () => {
     let n = 0;
     const ms = median(() => {
       const h = variants[n++ & 1];
-      const s = buildStatic(cfg, h, NOW);
-      const m = buildModel(s, cfg, NOW, TZ);
+      const s = buildStatic(cfg, h, NOW, undefined, undefined, detail);
+      const m = buildModel(s, cfg, NOW, TZ, undefined, detail);
       barsGeom(s, cfg, TZ);
       benchFull(m, cfg, h);
     });

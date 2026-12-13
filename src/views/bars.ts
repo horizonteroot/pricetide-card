@@ -101,12 +101,42 @@ export function xOf(s: Static, g: BarsGeom, ts: number): number {
   return 0;
 }
 
+/** Full-height shading for a list of time ranges. */
+function shade(m: Model, g: BarsGeom, ranges: [number, number][]): string {
+  let d = '';
+  for (const [a, b] of ranges) {
+    const x = r2(xOf(m.s, g, a));
+    d += `M${x} 0h${r2(xOf(m.s, g, b) - x)}v${BAR_H}H${x}z`;
+  }
+  return d;
+}
+
+/** Time ranges where solar covers the base load. */
+export function sunRanges(m: Model): [number, number][] {
+  const out: [number, number][] = [];
+  m.days.forEach((d, di) => {
+    const sol = m.sol[di];
+    if (!d || !sol) return;
+    const step = d.res * MIN;
+    sol.sun.forEach((on, i) => {
+      if (!on) return;
+      const s = d.start + i * step;
+      const last = out[out.length - 1];
+      if (last && last[1] === s) last[1] = s + step;
+      else out.push([s, s + step]);
+    });
+  });
+  return out;
+}
+
 export function barsSvg(m: Model, g: BarsGeom, banded: boolean): TemplateResult {
+  const sun = shade(m, g, sunRanges(m));
+  const win = m.wins[0] ? shade(m, g, m.wins[0].parts) : '';
   const past = m.days[0] && m.idx > 0 ? (m.idx * m.days[0].res) / 15 : 0;
   const day = (di: number): TemplateResult[] =>
     g.bars[di].map((d, l) => (d ? svg`<path class="b${l}" d=${d}/>` : svg``));
   return svg`<svg viewBox="0 0 ${g.w} ${BAR_H + (banded ? 10 : 0)}" preserveAspectRatio="none" aria-hidden="true">
-    <path id="sun" class="sun"/><path id="win" class="win"/>
+    ${sun ? svg`<path class="sun" d=${sun}/>` : svg``}${win ? svg`<path class="win" d=${win}/>` : svg``}
     <g>${day(0)}</g><g opacity=".8">${day(1)}</g>
     ${past ? svg`<rect class="past" width=${past} height=${BAR_H + 1}/>` : svg``}
     ${g.inj ? svg`<path class="inj" d=${g.inj}/>` : svg``}
