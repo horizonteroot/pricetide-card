@@ -25,12 +25,10 @@ function fold(rows: HourStat[], period: string): HourStat[] {
   if (period === 'hour') return rows;
   const by = new Map<number, { t: number; sum: number; n: number; e: number }>();
   for (const r of rows) {
-    const d = new Date(r.t);
-    const t = new Date(
-      d.getFullYear(),
-      d.getMonth(),
-      period === 'month' ? 1 : d.getDate(),
-    ).getTime();
+    // The rows are all in winter: Madrid is UTC+1.
+    const d = new Date(r.t + H);
+    const t =
+      Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), period === 'month' ? 1 : d.getUTCDate()) - H;
     const b = by.get(t) || { t, sum: 0, n: 0, e: 0 };
     b.sum += r.p!;
     b.n++;
@@ -122,8 +120,8 @@ describe('statistics', () => {
 });
 
 describe('fixed tariff and trend', () => {
-  const MONTH = new Date(2026, 11, 1).getTime();
-  const YEAR = new Date(2026, 0, 1).getTime();
+  const MONTH = Date.UTC(2026, 11, 1) - H;
+  const YEAR = Date.UTC(2026, 0, 1) - H;
   const signed = (v: number): string => (v > 0 ? '+' : '−') + Math.abs(v).toFixed(2) + ' €';
 
   it('asks for the month by day and the year by month, once, and shows the same figures', async () => {
