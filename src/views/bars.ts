@@ -137,7 +137,7 @@ export function barsSvg(m: Model, g: BarsGeom, banded: boolean): TemplateResult 
     g.bars[di].map((d, l) => (d ? svg`<path class="b${l}" d=${d}/>` : svg``));
   return svg`<svg viewBox="0 0 ${g.w} ${BAR_H + (banded ? 10 : 0)}" preserveAspectRatio="none" aria-hidden="true">
     ${sun ? svg`<path class="sun" d=${sun}/>` : svg``}${win ? svg`<path class="win" d=${win}/>` : svg``}
-    <g>${day(0)}</g><g opacity=".8">${day(1)}</g>
+    <g id="bg"><g>${day(0)}</g><g opacity=".8">${day(1)}</g></g>
     ${past ? svg`<rect class="past" width=${past} height=${BAR_H + 1}/>` : svg``}
     ${g.inj ? svg`<path class="inj" d=${g.inj}/>` : svg``}
     ${g.anom ? svg`<path class="an" d=${g.anom}/>` : svg``}

@@ -244,6 +244,55 @@ export const styles = `
     position: relative;
     flex: 1 1 150px;
     min-height: 56px;
+    touch-action: pan-y;
+  }
+  .ch > * {
+    pointer-events: none;
+  }
+  .toast {
+    padding: 8px 12px;
+    border-radius: 10px;
+    background: var(--t0);
+    color: var(--x0);
+    font-size: 13px;
+    font-weight: 600;
+  }
+  .hm {
+    content-visibility: auto;
+  }
+  .hr {
+    display: flex;
+    gap: 8px;
+    margin-top: 8px;
+  }
+  .hd7 {
+    display: flex;
+    flex-direction: column;
+    width: 56px;
+    height: 141px;
+    font-size: 10px;
+    color: var(--fg2);
+  }
+  .hd7 span {
+    flex: 1;
+    overflow: hidden;
+    white-space: nowrap;
+  }
+  .hd7 span:last-child {
+    flex: 2.4;
+    padding-top: 6px;
+  }
+  .hr svg {
+    flex: 1;
+    width: 0;
+    height: 141px;
+  }
+  .hx {
+    padding-left: 64px;
+  }
+  .hv {
+    fill: var(--fg2);
+    opacity: 0.6;
   }
   .auto .cw,
   .auto .col {

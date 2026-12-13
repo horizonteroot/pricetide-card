@@ -6,8 +6,11 @@ import type { Ctx, Detail } from '../render';
 import { detail as en } from '../translations/en.json';
 import { detail as es } from '../translations/es.json';
 import { duration, fill, num, range } from '../format';
-import { wall } from '../time';
+import { dayStart, MIN, wall } from '../time';
 import { period, VALLEY } from '../tariff';
+import { slotAt } from '../timeline';
+import { NO_LEVEL } from '../compute';
+import { type HourStat, loadStats, meanPrice, versusFixed } from './stats';
 import { css } from './detail-styles';
 import { feed, load, rebuild, store, totals, type Track } from './spend';
 import { computeSolar } from '../solar';
@@ -98,6 +101,285 @@ export default function create(api: Api): Detail {
     return tr;
   }
 
+  // --- Long-term statistics (fixed tariff, 7-day average, heat map) ---
+  let statsKey = '';
+  let statsRows: HourStat[] | undefined;
+  let statsReq: Promise<HourStat[]> | undefined;
+  let last: [Ctx, ShadowRoot] | undefined;
+
+  function stats(c: Ctx): Promise<HourStat[]> {
+    const day = c.m.days[0];
+    const today = day ? day.start : dayStart(Date.now(), c.tz);
+    const d = wall(today, c.tz);
+    // The fixed tariff comparison needs the whole year; otherwise 8 days are enough.
+    const start =
+      c.cfg.fixed_tariff && c.cfg.energy_entity
+        ? dayStart(Date.UTC(d.getUTCFullYear(), 0, 1, 12), c.tz)
+        : today - 8 * 86400000;
+    const key = c.cfg.entity + start;
+    if (key !== statsKey || !statsReq) {
+      statsKey = key;
+      statsRows = undefined;
+      statsReq = loadStats(
+        c.hass,
+        c.cfg.entity,
+        c.cfg.fixed_tariff ? c.cfg.energy_entity : undefined,
+        start,
+      );
+      statsReq.then(
+        (rows) => {
+          if (statsKey !== key) return;
+          statsRows = rows;
+          if (last && last[1].host.isConnected) self.patch(last[0], last[1]);
+        },
+        () => undefined,
+      );
+    }
+    return statsReq;
+  }
+
+  const signed = (c: Ctx, v: number, d: number): string =>
+    (v > 0 ? '+' : v < 0 ? '−' : '') + num(c.lang, Math.abs(v), d);
+
+  function longTerm(c: Ctx, el: (id: string) => HTMLElement | null): void {
+    const { cfg, m } = c;
+    const s2 = el('s2');
+    const s3 = el('s3');
+    if (!s2 && !s3) return;
+    stats(c);
+    const rows = statsRows;
+    const day = m.days[0];
+    if (!rows || !day) return;
+    const set = (node: HTMLElement | null, text: string): void => {
+      if (node && node.textContent !== text) node.textContent = text;
+    };
+    const st = c.hass.states[cfg.entity];
+    const raw = st ? parseFloat(st.state) : NaN;
+    // Statistics are in the entity unit: scale them like the current price.
+    const factor = raw && !isNaN(m.price) ? m.price / raw : 1;
+    if (s2 && cfg.fixed_tariff) {
+      const d = wall(day.start, c.tz);
+      const month = dayStart(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1, 12), c.tz);
+      const fixed = cfg.fixed_tariff.energy_price;
+      const mo = versusFixed(rows, fixed, factor, month, Infinity);
+      const yr = versusFixed(rows, fixed, factor, 0, Infinity);
+      set(s2, isNaN(mo) ? '–' : signed(c, mo, 2) + ' ' + m.currency);
+      set(
+        el('s2b'),
+        T(c, 'this_month') +
+          (isNaN(yr) ? '' : ' · ' + T(c, 'this_year', { v: signed(c, yr, 2) + ' ' + m.currency })),
+      );
+    }
+    if (s3) {
+      const week = meanPrice(rows, day.start - 7 * 86400000, day.start) * factor;
+      const pct = (a: number | undefined, b: number | undefined): string =>
+        a === undefined || !b || isNaN(b) ? '' : signed(c, Math.round(((a - b) / b) * 100), 0);
+      const [a, b] = m.avg;
+      const vsWeek = pct(b === undefined ? a : b, week);
+      if (b !== undefined) {
+        set(s3, T(c, 'vs_today', { p: pct(b, a) }));
+        set(el('s3b'), vsWeek ? T(c, 'vs_week', { p: vsWeek }) : '');
+      } else set(s3, vsWeek ? T(c, 'vs_week', { p: vsWeek }) : '–');
+    }
+  }
+
+  // --- Chart inspection: tooltip, magnifier, keyboard ---
+  interface Probe {
+    w: number;
+    h: number;
+    tip: HTMLElement;
+    lens?: HTMLElement;
+    /** Selected [day index, slot]. */
+    at?: [number, number];
+    down?: boolean;
+  }
+  const probes = new WeakMap<HTMLElement, Probe>();
+
+  function probe(ch: HTMLElement): Probe {
+    let p = probes.get(ch);
+    if (!p || !p.tip.isConnected) {
+      const tip = document.createElement('div');
+      tip.className = 'tip';
+      tip.setAttribute('role', 'status');
+      tip.setAttribute('aria-live', 'polite');
+      ch.appendChild(tip);
+      const fresh: Probe = { w: 0, h: 0, tip };
+      p = fresh;
+      probes.set(ch, fresh);
+      // The chart size comes from an observer, never from a layout read.
+      new ResizeObserver((entries) => {
+        const r = entries[entries.length - 1].contentRect;
+        fresh.w = r.width;
+        fresh.h = r.height;
+      }).observe(ch);
+    }
+    return p;
+  }
+
+  function show(c: Ctx, ch: HTMLElement, p: Probe, x: number): void {
+    const { m, cfg } = c;
+    if (!p.at) {
+      p.tip.style.opacity = '0';
+      if (p.lens) p.lens.style.opacity = '0';
+      if (c.pick) c.pick();
+      return;
+    }
+    const [di, i] = p.at;
+    const day = m.days[di]!;
+    const step = day.res * MIN;
+    const start = day.start + i * step;
+    const lines = [
+      range(start, start + step, c.tz) +
+        ' · ' +
+        px(c, day.v[i]) +
+        ' ' +
+        (cfg.display_cents ? 'c' : '') +
+        m.currency +
+        '/kWh',
+    ];
+    let second = '';
+    if (cfg.tariff_periods !== 'none')
+      second = T(
+        c,
+        ['valley', 'flat', 'peak'][
+          period(start, c.tz, {
+            weekends: cfg.weekends_valley,
+            holidays: cfg.holidays_valley,
+            extra: cfg.holidays,
+          })
+        ],
+      );
+    const sol = m.sol[di];
+    if (sol && sol.eff[i] < day.v[i])
+      second += (second ? ' · ' : '') + T(c, 'effective', { v: px(c, sol.eff[i]) });
+    const an = m.anom[di];
+    if (an && an[i]) second += (second ? ' · ' : '') + T(c, an[i] > 0 ? 'spike' : 'dip');
+    if (second) lines.push(second);
+    const tr = !di && cfg.energy_entity ? tracks.get(cfg.energy_entity) : undefined;
+    if (tr && tr.e[i] > 0)
+      lines.push(T(c, 'spent', { e: num(c.lang, tr.e[i], 2), v: money(c, tr.e[i] * day.v[i]) }));
+    const text = lines.join('\n');
+    if (p.tip.textContent !== text) p.tip.textContent = text;
+    // Anchor the bubble by its left edge, centre or right edge so it stays inside the card.
+    const side = p.w ? x / p.w : 0.5;
+    p.tip.style.transform = `translate(${x.toFixed(1)}px,-100%) translateX(${side < 0.25 ? '0' : side > 0.75 ? '-100%' : '-50%'})`;
+    p.tip.style.opacity = '1';
+    if (c.pick) c.pick([start, start + step]);
+    if (cfg.vibrate && !c.lite && navigator.vibrate) {
+      const e = m.s.full[di];
+      if (e && e.min.i === i && (p as any).buzz !== start) navigator.vibrate(12);
+      (p as any).buzz = e && e.min.i === i ? start : 0;
+    }
+    // Local x3 magnifier while dragging, bars only, full performance mode only.
+    if (p.down && !c.lite && c.view === 'bars' && p.w) {
+      if (!p.lens || !p.lens.isConnected) {
+        p.lens = document.createElement('div');
+        p.lens.className = 'lens';
+        p.lens.innerHTML = '<svg preserveAspectRatio="none"><use href="#bg"/></svg>';
+        ch.insertBefore(p.lens, p.tip);
+      }
+      const zoom = p.lens.firstElementChild as SVGElement;
+      const src = ch.querySelector('svg');
+      if (src) zoom.setAttribute('viewBox', src.getAttribute('viewBox') || '');
+      zoom.style.width = p.w * 3 + 'px';
+      const lx = Math.min(Math.max(0, x - 60), Math.max(0, p.w - 120));
+      p.lens.style.transform = `translateX(${lx.toFixed(1)}px)`;
+      // Keep the pointed slot under the finger: zoomed x (3x) lands at x - lx inside the lens.
+      zoom.style.transform = `translateX(${(-2 * x - lx).toFixed(1)}px)`;
+      p.lens.style.opacity = '1';
+    } else if (p.lens) p.lens.style.opacity = '0';
+  }
+
+  /** Horizontal position (px) of the middle of a slot in the bars view. */
+  function xOfSlot(c: Ctx, p: Probe, di: number, i: number): number {
+    const day = c.m.days[di]!;
+    const units = (di ? c.g.u0 : 0) + ((i + 0.5) * day.res) / 15;
+    return (units / c.g.w) * p.w;
+  }
+
+  function inspect(c: Ctx, ev: Event, root: ShadowRoot): void {
+    const ch = root.getElementById('ch');
+    if (!ch) return;
+    const p = probe(ch);
+    const { m } = c;
+    const pe = ev as PointerEvent;
+    const clear = (): void => {
+      p.at = undefined;
+      p.down = false;
+      show(c, ch, p, 0);
+    };
+    if (ev.type === 'keydown') {
+      const key = (ev as KeyboardEvent).key;
+      if (key === 'Escape') return clear();
+      const dir =
+        key === 'ArrowRight'
+          ? 1
+          : key === 'ArrowLeft'
+            ? -1
+            : key === 'Home'
+              ? -1e4
+              : key === 'End'
+                ? 1e4
+                : 0;
+      if (!dir || !m.days[0]) return;
+      ev.preventDefault();
+      // Walk the known slots of today then tomorrow as one sequence.
+      const seq: [number, number][] = [];
+      m.days.forEach((d, di) => d && d.v.forEach((v, i) => !isNaN(v) && seq.push([di, i])));
+      let n = p.at
+        ? seq.findIndex((s) => s[0] === p.at![0] && s[1] === p.at![1])
+        : seq.findIndex((s) => !s[0] && s[1] === m.idx);
+      n = Math.min(
+        seq.length - 1,
+        Math.max(0, (n < 0 ? 0 : n) + (p.at || Math.abs(dir) > 1 ? dir : 0)),
+      );
+      p.at = seq[n];
+      p.down = false;
+      return show(c, ch, p, c.view === 'bars' ? xOfSlot(c, p, p.at[0], p.at[1]) : p.w / 2);
+    }
+    if (ev.type === 'pointerup' || ev.type === 'pointercancel') {
+      // Keep the selection after a tap; hide the magnifier.
+      p.down = false;
+      if (p.lens) p.lens.style.opacity = '0';
+      return;
+    }
+    if (ev.type === 'pointerleave' || ev.type === 'focusout') {
+      if (!p.down) clear();
+      return;
+    }
+    if (ev.type === 'pointerdown') {
+      p.down = true;
+      try {
+        ch.setPointerCapture(pe.pointerId);
+      } catch {
+        // Synthetic events have no active pointer.
+      }
+    }
+    if (!p.w) return;
+    const x = pe.offsetX;
+    let di: number;
+    let ts = NaN;
+    if (c.view === 'bars') {
+      const units = (x / p.w) * c.g.w;
+      di = units >= c.g.u0 && m.days[1] ? 1 : 0;
+      const day = m.days[di];
+      if (day) ts = day.start + (units - (di ? c.g.u0 : 0)) * 15 * MIN;
+    } else {
+      // Dial: angle gives the time of day, radius the ring (inner today, outer tomorrow).
+      const scale = Math.min(p.w, p.h) / 232;
+      const dx = (x - p.w / 2) / scale;
+      const dy = (pe.offsetY - p.h / 2) / scale;
+      di = Math.hypot(dx, dy) > 74 && m.days[1] ? 1 : 0;
+      const day = m.days[di];
+      if (day)
+        ts = day.start + ((Math.atan2(dx, -dy) / (2 * Math.PI) + 1) % 1) * (day.end - day.start);
+    }
+    const day = m.days[di];
+    const i = day && !isNaN(ts) ? slotAt(day, ts) : -1;
+    p.at = day && i >= 0 && m.lv[di]![i] !== NO_LEVEL ? [di, i] : undefined;
+    show(c, ch, p, x);
+  }
+
   function appliances(c: Ctx): unknown {
     const { cfg, m } = c;
     if (!cfg.appliances.length) return nothing;
@@ -155,15 +437,28 @@ export default function create(api: Api): Detail {
 
   function summary(c: Ctx): unknown {
     const { cfg } = c;
-    if (!cfg.summary || !(cfg.power_entity || cfg.energy_entity)) return nothing;
+    if (!cfg.summary) return nothing;
     return html`<div class="sm fold">
       ${cfg.power_entity ? html`<div><i>${T(c, 'spend_now')}</i><b id="s0"></b><span id="s0b"></span></div>` : nothing}
       ${cfg.energy_entity ? html`<div><i>${T(c, 'spend_today')}</i><b id="s1"></b><span id="s1b"></span></div>` : nothing}
+      ${
+        cfg.fixed_tariff && cfg.fixed_tariff.energy_price && cfg.energy_entity
+          ? html`<div title=${T(c, 'energy_only')}>
+              <i>${T(c, 'vs_fixed', { l: cfg.fixed_tariff.label || T(c, 'fixed_default') })}</i
+              ><b id="s2">–</b><span id="s2b"></span>
+            </div>`
+          : nothing
+      }
+      <div>
+        <i>${T(c, c.m.days[1] ? 'trend' : 'trend_today')}</i><b id="s3">–</b><span id="s3b"></span>
+      </div>
     </div>`;
   }
 
-  return {
+  const self: Detail = {
     css,
+    inspect,
+    hours: stats,
     solar: computeSolar,
     windows(s, cfg, now, tz) {
       if (!cfg.appliances.length) return [];
@@ -180,6 +475,8 @@ export default function create(api: Api): Detail {
       const { cfg, m } = c;
       const el = (id: string): HTMLElement | null => root.getElementById(id);
       const now = Date.now();
+      last = [c, root];
+      if (cfg.summary && c.layout === 'full') longTerm(c, el);
       cfg.appliances.forEach((_, i) => {
         const w = m.wins[i];
         const cd = el('cd' + i);
@@ -264,4 +561,5 @@ export default function create(api: Api): Detail {
       el.textContent = T(c, 'scheduled');
     },
   };
+  return self;
 }

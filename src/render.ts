@@ -22,7 +22,9 @@ export interface Detail extends Extras {
   /** Handle a click on an element with data-act. */
   act(c: Ctx, el: HTMLElement, host: HTMLElement): void;
   /** Pointer and keyboard inspection of the chart. */
-  inspect?(c: Ctx, ev: Event, root: ShadowRoot): void;
+  inspect(c: Ctx, ev: Event, root: ShadowRoot): void;
+  /** Hourly price statistics of at least the last 8 days (cached). */
+  hours(c: Ctx): Promise<{ t: number; p?: number }[]>;
 }
 
 export interface Ctx {
@@ -44,10 +46,14 @@ export interface Ctx {
   switched: boolean;
   g: BarsGeom;
   detail?: Detail;
+  /** Highlight a time range on the chart (none clears it). */
+  pick?: (range?: [number, number]) => void;
   /** History loaded by the card: entity id -> [timestamp, value]. */
   hist?: Record<string, [number, number][]>;
   /** Extra chunk templates (heat map). */
   extra?: unknown;
+  /** Text announcing tomorrow's prices, while it is on screen. */
+  toast?: string;
 }
 
 /** Price in display units. */
@@ -258,6 +264,12 @@ function small(c: Ctx): TemplateResult {
     ${tomorrowLine(c)}`;
 }
 
+/** In the fixed-height large layout the legend gives way to the notice and to the dial. */
+const roomy = (c: Ctx): boolean => !c.toast && c.view !== 'dial';
+
+const toast = (c: Ctx): unknown =>
+  c.toast ? html`<div class="toast ${c.lite ? '' : 'in'}" role="status">${c.toast}</div>` : nothing;
+
 /** Body of the card for the active layout. */
 export function body(c: Ctx): unknown {
   const { m } = c;
@@ -271,20 +283,22 @@ export function body(c: Ctx): unknown {
       return html`${bubble(c)}${extremesGrid(c, true)}`;
     case 'medium_plus':
       return html`<div class="hd">${bubble(c)}${phrase(c, false)}${selector(c, true)}</div>
-        ${extremesGrid(c, true)}${chart(c, true)}`;
+        ${c.toast ? toast(c) : extremesGrid(c, true)}${chart(c, true)}`;
     case 'large':
       return html`<button class="hd" data-act="more" aria-expanded=${c.more ? 'true' : 'false'}>
           ${bubble(c)}${phrase(c, true)}
         </button>
-        ${extremesGrid(c)}${title(c)}${chart(c, false)}
-        ${c.more && c.cfg.appliances.length ? quickWindows(c) : legend(c)}`;
+        ${toast(c)}${extremesGrid(c)}${title(c)}${chart(c, false)}
+        ${c.more && c.cfg.appliances.length ? quickWindows(c) : roomy(c) ? legend(c) : nothing}`;
     default:
       return html`<div class="hd">${bubble(c)}${phrase(c, true)}</div>
-        ${extremesGrid(c)}${surplus(c)}
+        ${toast(c)} ${extremesGrid(c)}${surplus(c)}
         <div class="main">
-          <div class="col">${title(c)}${chart(c, false)}${legend(c)}</div>
+          <div class="col">
+            ${title(c)}${chart(c, false)}${legend(c)}${c.wide ? c.extra : nothing}
+          </div>
           ${c.detail ? c.detail.body(c) : nothing}
         </div>
-        ${c.extra || nothing}`;
+        ${c.wide ? nothing : c.extra}`;
   }
 }

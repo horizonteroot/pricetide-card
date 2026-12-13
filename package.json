@@ -17,6 +17,7 @@
     "bench": "vitest run --config vitest.bench.config.ts --disable-console-intercept",
     "perf": "node scripts/perf.mjs",
     "size": "node scripts/size.mjs",
+    "assets": "node scripts/assets.mjs",
     "demo": "node scripts/serve.mjs"
   },
   "dependencies": {

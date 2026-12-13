@@ -74,6 +74,39 @@ export const css = `
     color: var(--x4);
     font-weight: 600;
   }
+  .tip,
+  .lens {
+    position: absolute;
+    top: 0;
+    left: 0;
+    z-index: 2;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.12s linear;
+  }
+  .tip {
+    margin-top: -4px;
+    padding: 4px 8px;
+    border: 1px solid var(--bd);
+    border-radius: 8px;
+    background: var(--bg);
+    font-size: 12px;
+    line-height: 1.35;
+    white-space: pre;
+  }
+  .lens {
+    width: 120px;
+    height: 100%;
+    overflow: hidden;
+    border: 1px solid var(--fg2);
+    border-radius: 8px;
+    background: var(--bg);
+  }
+  .lens svg {
+    position: static;
+    display: block;
+    height: 100%;
+  }
   .sm {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));

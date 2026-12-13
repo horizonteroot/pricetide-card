@@ -5,7 +5,8 @@ import { buildModel, buildStatic, type History, type Model, type Pair, type Stat
 import { fillPast } from './timeline';
 import { parseUnit } from './adapters';
 import { loadHistory } from './history';
-import { langOf, say } from './i18n';
+import { langOf, say, t } from './i18n';
+import { num, range } from './format';
 import { everyMinute, onFrame } from './ticker';
 import { liteMode, unwatch } from './perf';
 import { pickLayout } from './layout';
@@ -18,6 +19,8 @@ export const VERSION = '0.1.0';
 
 const VIEW_KEY = 'pricetide-view';
 const chunks: Record<string, Promise<any>> = {};
+/** Day for which pricetide_tomorrow_available was already fired on this page. */
+let announced = 0;
 
 /**
  * The card is a plain custom element that renders with lit-html. It has no
@@ -66,6 +69,11 @@ export class PriceTideCard extends HTMLElement {
   private _sel?: [number, number];
   private _refs: Record<string, HTMLElement | SVGElement | null> = {};
   private _ctx?: Ctx;
+  private _toast?: string;
+  private _toastTimer?: ReturnType<typeof setTimeout>;
+  private _heat?: { render(c: Ctx, rows: unknown): unknown };
+  private _week?: unknown;
+  private _weekDay = 0;
 
   constructor() {
     super();
@@ -191,6 +199,8 @@ export class PriceTideCard extends HTMLElement {
     if (this._io) this._io.disconnect();
     if (this._ro) this._ro.disconnect();
     this._io = this._ro = undefined;
+    clearTimeout(this._toastTimer);
+    this._toast = this._toastTimer = undefined;
     this._sleep();
     unwatch(this._onPerf);
   }
@@ -298,8 +308,12 @@ export class PriceTideCard extends HTMLElement {
       prevS.days[0] &&
       s.days[0] &&
       prevS.days[0].start === s.days[0].start
-    )
+    ) {
       this._arrived = true;
+      this._s = s;
+      this._m = m;
+      this._announce(m);
+    }
     this._s = s;
     this._m = m;
     this._needHistory(s, now);
@@ -308,6 +322,60 @@ export class PriceTideCard extends HTMLElement {
     if (m !== prevM || !this.hasUpdated) this.requestUpdate();
     else this._patch();
   }
+
+  /** Tomorrow's prices just arrived: in-card notice for 10 s and the optional event. */
+  private _announce(m: Model): void {
+    const cfg = this._config!;
+    const hass = this._hass!;
+    const e = m.s.full[1];
+    if (!e) return;
+    const lang = langOf((hass.locale && hass.locale.language) || hass.language);
+    const cheapest = num(
+      lang,
+      cfg.display_cents ? e.min.v * 100 : e.min.v,
+      cfg.display_cents ? Math.max(0, cfg.decimals - 2) : cfg.decimals,
+    );
+    const unit = (cfg.display_cents ? 'c' : '') + m.currency;
+    if (cfg.tomorrow_alert) {
+      this._toast =
+        t(lang, 'toast', {
+          v: cheapest + ' ' + unit,
+          t: range(e.min.start, e.min.end, this._tz, true).replace('h', ':00'),
+        }) +
+        ', ' +
+        say(lang, { ...m.sub, k: m.sub.k.replace('tomorrow', 'toast') }, this._tz);
+      clearTimeout(this._toastTimer);
+      this._toastTimer = setTimeout(() => {
+        this._toast = undefined;
+        this.requestUpdate();
+      }, 10000);
+    }
+    // Only the first visible card on the page fires the event.
+    if (cfg.tomorrow_event && this._stop && announced !== m.days[1]!.start) {
+      announced = m.days[1]!.start;
+      const data = {
+        cheapest_price: e.min.v,
+        cheapest_start: new Date(e.min.start).toISOString(),
+        average: e.avg,
+      };
+      if (hass.callApi)
+        hass.callApi('POST', 'events/pricetide_tomorrow_available', data).catch(() => undefined);
+      this.dispatchEvent(
+        new CustomEvent('pricetide-tomorrow-available', {
+          detail: data,
+          bubbles: true,
+          composed: true,
+        }),
+      );
+    }
+  }
+
+  /** Pointer and keyboard on the chart: handled by the detail chunk. */
+  private _onInspect = (ev: Event): void => {
+    if ((ev.target as HTMLElement).id !== 'ch' || !this._config!.tooltip || !this._ctx) return;
+    if (this._detail) this._detail.inspect(this._ctx, ev, this.shadowRoot!);
+    else if (ev.type === 'pointerdown' || ev.type === 'keydown') this._need('detail');
+  };
 
   private _onClick = (ev: Event): void => {
     const target = ev.target as HTMLElement;
@@ -344,6 +412,9 @@ export class PriceTideCard extends HTMLElement {
           this._detail = mod;
           this._s = this._m = undefined;
           this._refresh(true);
+          this.requestUpdate();
+        } else if (name === 'heatmap' && !this._heat) {
+          this._heat = mod;
           this.requestUpdate();
         }
       },
@@ -394,13 +465,44 @@ export class PriceTideCard extends HTMLElement {
       g: barsGeom(m.s, cfg, this._tz),
       detail: this._detail,
       hist: this._hist,
+      toast: this._toast,
+      pick: (r) => {
+        this._sel = r;
+        this._patch(true);
+      },
     };
+    // Weekly heat map: its own chunk, fed by the statistics the detail chunk caches.
+    if (layout === 'full' && cfg.heatmap && this._detail && m.days[0]) {
+      if (!this._heat) this._need('heatmap');
+      if (this._weekDay !== m.days[0].start) {
+        this._weekDay = m.days[0].start;
+        this._detail.hours(c).then(
+          (rows) => {
+            this._week = rows;
+            this.requestUpdate();
+          },
+          () => undefined,
+        );
+      }
+      if (this._heat && this._week) c.extra = this._heat.render(c, this._week);
+    }
     this._ctx = c;
     const cls = `${layout} ${cfg.style}${this._lite ? ' lite' : ''}${c.narrow ? ' narrow' : ''}${c.wide ? ' wide' : ''}${this.layout === 'grid' ? '' : ' auto'}`;
     return html`<style>
         ${styles}${this._detail ? this._detail.css : ''}
       </style>
-      <ha-card class=${cls} @click=${this._onClick}>${body(c)}</ha-card>`;
+      <ha-card
+        class=${cls}
+        @click=${this._onClick}
+        @pointerdown=${this._onInspect}
+        @pointermove=${this._onInspect}
+        @pointerup=${this._onInspect}
+        @pointercancel=${this._onInspect}
+        @pointerleave=${this._onInspect}
+        @keydown=${this._onInspect}
+        @focusout=${this._onInspect}
+        >${body(c)}</ha-card
+      >`;
   }
 
   private _updated(): void {
@@ -414,13 +516,22 @@ export class PriceTideCard extends HTMLElement {
   }
 
   /** Write the values that change without a structural render. */
-  private _patch(): void {
+  private _patch(selectionOnly?: boolean): void {
     const c = this._ctx;
     const m = this._m;
     if (!c || !m || !this.hasUpdated) return;
+    const r = this._refs;
+    const range = this._sel;
+    const sel = r.sel;
+    if (sel) {
+      const x0 = range ? xOf(m.s, c.g, range[0]) : 0;
+      sel.setAttribute('x', String(x0));
+      sel.setAttribute('width', String(range ? Math.max(0, xOf(m.s, c.g, range[1]) - x0) : 0));
+    }
+    if (r.dsel) r.dsel.setAttribute('d', range ? selArc(m, range[0], range[1]) : '');
+    if (selectionOnly) return;
     c.hass = this._hass!;
     c.hist = this._hist;
-    const r = this._refs;
     const text = (id: string, value: string): void => {
       const el = r[id];
       if (el && el.textContent !== value) el.textContent = value;
@@ -440,14 +551,6 @@ export class PriceTideCard extends HTMLElement {
     }
     const nd = r.nd as SVGElement | null;
     if (nd) nd.style.transform = `rotate(${needle(m).toFixed(2)}deg)`;
-    const range = this._sel;
-    const sel = r.sel;
-    if (sel) {
-      const x0 = range ? xOf(m.s, c.g, range[0]) : 0;
-      sel.setAttribute('x', String(x0));
-      sel.setAttribute('width', String(range ? Math.max(0, xOf(m.s, c.g, range[1]) - x0) : 0));
-    }
-    if (r.dsel) r.dsel.setAttribute('d', range ? selArc(m, range[0], range[1]) : '');
     if (c.detail) c.detail.patch(c, this.shadowRoot!);
   }
 }

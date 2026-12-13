@@ -4,6 +4,10 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.1.0]
+
+First version.
+
 ### Added
 
 - Data adapters for PVPC (default), Nord Pool, ENTSO-e, EPEX Spot, Tibber and a configurable generic one. Hourly, quarter-hourly and mixed days, 23- and 25-hour days, and automatic conversion from €/MWh and cents.
@@ -21,3 +25,25 @@ All notable changes to this project are documented here. The format follows [Kee
 - Visual editor with every option, layout thumbnails, appliance list management and an importer for pvpc-hourly-pricing-card configurations.
 - Lazy chunks: the detail section (appliances, solar, spending) and the editor are separate files loaded on demand.
 - Calculation benchmark and a Chromium performance test with the CPU throttled 4x, both enforced in CI.
+- Tooltip on touch, drag and keyboard (arrow keys, Home, End, Escape) with time, price, tariff period and effective price, and a ×3 magnifier while dragging in `full` performance mode.
+- Fixed tariff comparison for the current month and year (energy term only) and tomorrow's mean price against today and the last seven days, from one cached long-term statistics request.
+- Weekly heat map (7 × 24 cells plus the hourly mean) as a lazy chunk.
+- Anomalies: "Price spike" and "Unusually cheap" from the median and the median absolute deviation.
+- Notice on the card for 10 seconds when tomorrow's prices arrive, the optional `pricetide_tomorrow_available` event and an optional vibration on the cheapest slot.
+- Styles `aurora`, `minimal` and `blueprint`.
+- Icon, banner and documentation images generated from the card itself (`pnpm assets`).
+- Documentation: configuration, data sources and performance.
+
+### Changed
+
+- Nothing yet.
+
+### Fixed
+
+- Nothing yet.
+
+### When updating
+
+- New installation: add the repository to HACS as a custom repository of type Dashboard, download PriceTide and reload the browser.
+- The card is made of several files (`pricetide-card.js` and the `pricetide-*.js` chunks). With a manual installation copy all of them to the same folder.
+- HACS follows the `main` branch. After every update clear the browser cache (or reload the companion app's frontend) so the new files are loaded together.

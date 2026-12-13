@@ -13,6 +13,8 @@ import { benchConfig, benchExtras } from './scenario';
 import createDetail from '../src/chunks/detail';
 import { html, nothing } from 'lit/html.js';
 import { onFrame } from '../src/ticker';
+import { heat } from '../src/chunks/heatmap';
+import { type HourStat, meanPrice, versusFixed } from '../src/chunks/stats';
 
 const detail = createDetail({ html, nothing, onFrame });
 
@@ -61,9 +63,9 @@ describe('benchmark', () => {
     const ms = median(() => {
       const h = variants[n++ & 1];
       const s = buildStatic(cfg, h, NOW, undefined, undefined, detail);
-      const m = buildModel(s, cfg, NOW, TZ, undefined, detail);
       barsGeom(s, cfg, TZ);
-      benchFull(m, cfg, h);
+      buildModel(s, cfg, NOW, TZ, undefined, detail);
+      benchFull();
     });
     results.recalc_ms = +ms.toFixed(4);
     console.log(`full recalculation: ${ms.toFixed(3)} ms (budget 2 ms)`);
@@ -95,5 +97,16 @@ describe('benchmark', () => {
   });
 });
 
-// Extras computed outside buildModel are added here as the card grows.
-function benchFull(_m: unknown, _cfg: unknown, _h: unknown): void {}
+// Extras computed outside buildModel: weekly heat map geometry, fixed tariff
+// comparison and the 7-day mean. In the card they only run when the
+// statistics arrive or the day changes; here they run on every round.
+const STATS: HourStat[] = [];
+for (let t = D0 - 365 * 24 * H; t < NOW; t += H)
+  STATS.push({ t, p: 0.1 + 0.08 * Math.sin(t / H / 4) ** 2, e: 0.4 });
+
+function benchFull(): void {
+  heat(STATS, D0, TZ);
+  versusFixed(STATS, 0.139, 1, D0 - 14 * 24 * H, Infinity);
+  versusFixed(STATS, 0.139, 1, 0, Infinity);
+  meanPrice(STATS, D0 - 7 * 24 * H, D0);
+}

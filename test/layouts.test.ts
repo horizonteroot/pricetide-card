@@ -5,6 +5,7 @@ import { onFrame } from '../src/ticker';
 import { activity } from '../src/ticker';
 import createDetail from '../src/chunks/detail';
 import createEditor from '../src/chunks/editor';
+import createHeatmap from '../src/chunks/heatmap';
 import { D0, H, hass, pvpc, TODAY, TOMORROW } from './helpers';
 import { benchConfig, benchExtras } from '../bench/scenario';
 
@@ -14,6 +15,7 @@ const api = { html, svg, nothing, render, onFrame };
 const SOURCES: Record<string, (a: any) => unknown> = {
   detail: createDetail as any,
   editor: createEditor as any,
+  heatmap: createHeatmap as any,
 };
 PriceTideCard.load = async (name: string) => ({ default: SOURCES[name] });
 

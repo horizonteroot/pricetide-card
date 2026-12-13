@@ -1,18 +1,25 @@
 // Demo and performance harness. Query parameters:
 //   scene=full|large|medium_plus|medium|small|chip|tablet|sizes|mobile
 //   mode=auto|full|lite   view=bars|dial   lang=en|es   theme=dark|light
-//   at=HH:MM (freeze the clock at that time)   tomorrow=0   quarter=1
+//   at=HH:MM (start the clock at that time)   date=YYYY-MM-DD   tomorrow=0   quarter=1
 //   hidden=1 (card kept off-screen)   hz=1 (hass updates per second)
 import { createHass, nextHass } from './mock.js';
 import './icons.js';
 
 const q = new URLSearchParams(location.search);
 const at = q.get('at');
-if (at) {
-  const [h, m] = at.split(':').map(Number);
+const date = q.get('date');
+if (at || date) {
   const real = Date.now;
   const base = new Date();
-  base.setHours(h, m, 0, 0);
+  if (date) {
+    const [y, mo, d] = date.split('-').map(Number);
+    base.setFullYear(y, mo - 1, d);
+  }
+  if (at) {
+    const [h, m] = at.split(':').map(Number);
+    base.setHours(h, m, 0, 0);
+  }
   const offset = base.getTime() - real();
   Date.now = () => real() + offset;
 }
@@ -38,7 +45,7 @@ const rich = {
   solar_forecast_tomorrow: 'sensor.solar_forecast_tomorrow',
   power_entity: 'sensor.home_power',
   energy_entity: 'sensor.grid_import_energy_today',
-  fixed_tariff: { energy_price: 0.139, label: 'Fixed 24h' },
+  fixed_tariff: { energy_price: 0.165, label: 'Fixed 24h' },
   heatmap: q.get('heatmap') !== '0',
   appliances: [
     {
