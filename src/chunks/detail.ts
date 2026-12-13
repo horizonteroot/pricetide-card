@@ -10,7 +10,7 @@ import { dayStart, MIN, wall } from '../time';
 import { period, VALLEY } from '../tariff';
 import { slotAt } from '../timeline';
 import { NO_LEVEL } from '../compute';
-import { type HourStat, loadStats, meanPrice, versusFixed } from './stats';
+import { type FixedData, type HourStat, loadFixed, loadStats, meanPrice, monthsOf } from './stats';
 import { css } from './detail-styles';
 import { feed, load, rebuild, store, totals, type Track } from './spend';
 import { computeSolar } from '../solar';
@@ -128,21 +128,34 @@ export default function create(api: Api): Detail {
     return statsReq;
   }
 
-  // Fixed tariff: daily rows for the current month, monthly rows for the year.
+  // Fixed tariff: hour-by-hour sums; months that are over come from localStorage.
   let fixedKey = '';
-  let fixedRows: [HourStat[], HourStat[]] | undefined;
+  let fixedData: FixedData | undefined;
 
-  function fixedStats(c: Ctx, month: number, year: number): void {
-    const key = c.cfg.entity + c.cfg.energy_entity + month;
+  function fixedStats(c: Ctx): void {
+    const { cfg } = c;
+    const months = monthsOf(c.m.days[0]!.start, c.tz);
+    const key = [
+      cfg.entity,
+      cfg.energy_entity,
+      cfg.fixed_tariff!.energy_price,
+      months.length,
+      months[0],
+    ].join('|');
     if (key === fixedKey) return;
     fixedKey = key;
-    fixedRows = undefined;
-    const get = (start: number, period: 'day' | 'month'): Promise<HourStat[]> =>
-      loadStats(c.hass, c.cfg.entity, c.cfg.energy_entity, start, period);
-    Promise.all([get(month, 'day'), get(year, 'month')]).then(
-      (rows) => {
+    fixedData = undefined;
+    loadFixed(
+      c.hass,
+      cfg.entity,
+      cfg.energy_entity!,
+      cfg.fixed_tariff!.energy_price,
+      months,
+      Date.now(),
+    ).then(
+      (data) => {
         if (fixedKey !== key) return;
-        fixedRows = rows;
+        fixedData = data;
         if (last && last[1].host.isConnected) self.patch(last[0], last[1]);
       },
       () => (fixedKey = ''),
@@ -168,19 +181,13 @@ export default function create(api: Api): Detail {
     const raw = st ? parseFloat(st.state) : NaN;
     // Statistics are in the entity unit: scale them like the current price.
     const factor = raw && !isNaN(m.price) ? m.price / raw : 1;
-    if (s2 && cfg.fixed_tariff && cfg.energy_entity) {
-      const d = wall(day.start, c.tz);
-      const month = dayStart(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1, 12), c.tz);
-      fixedStats(c, month, dayStart(Date.UTC(d.getUTCFullYear(), 0, 1, 12), c.tz));
-    }
-    if (s2 && cfg.fixed_tariff && fixedRows) {
-      const d = wall(day.start, c.tz);
-      const month = dayStart(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1, 12), c.tz);
+    if (s2 && cfg.fixed_tariff && cfg.energy_entity) fixedStats(c);
+    if (s2 && cfg.fixed_tariff && fixedData) {
       const fixed = cfg.fixed_tariff.energy_price;
-      // Half a day of slack absorbs a time zone that differs from the server's.
-      const mo = versusFixed(fixedRows[0], fixed, factor, month - 43200000, Infinity);
-      const past = versusFixed(fixedRows[1], fixed, factor, 0, month - 43200000);
-      const yr = isNaN(past) ? mo : isNaN(mo) ? past : past + mo;
+      const { closed, month } = fixedData;
+      const diff = (cost: number, kwh: number): number => (kwh ? cost * factor - kwh * fixed : NaN);
+      const mo = diff(month[0], month[1]);
+      const yr = diff(closed[0] + month[0], closed[1] + month[1]);
       set(s2, isNaN(mo) ? '–' : signed(c, mo, 2) + ' ' + m.currency);
       set(
         el('s2b'),

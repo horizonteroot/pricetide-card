@@ -1,6 +1,6 @@
 {
   "name": "pricetide-card",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Home Assistant electricity price card: 48-hour timeline and dial, cheapest and most expensive times, best-time windows",
   "license": "MIT",
   "private": true,

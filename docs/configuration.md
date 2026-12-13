@@ -143,7 +143,7 @@ fixed_tariff:
   label: Fixed 24h
 ```
 
-Shows what the dynamic tariff has cost compared with a fixed price per kWh, for the current month and the current year. The current month is added up day by day (the consumption of each day multiplied by the difference between its mean price and the fixed one) and the earlier months of the year month by month. Two small statistics requests cover it, cached for the day. Because mean prices are used, the figure is an estimate: it is exact when consumption is spread evenly through each day, and it understates the saving of a household that moves its consumption to the cheap hours. A negative figure means the dynamic tariff was cheaper. Only the energy term is compared: power term, taxes and other charges are not included, and the tooltip of the block says so. It needs long-term statistics for both the price entity and the energy entity.
+Shows what the dynamic tariff has cost compared with a fixed price per kWh, for the current month and the current year. It is always computed hour by hour: the consumption of each hour (`energy_entity`) multiplied by the difference between the price of that hour and the fixed one, so moving consumption to the cheap hours shows up in the figure. The hourly statistics of the current month are requested when the card loads. The months that are over are computed once and remembered in the browser of each device; they are only requested again if the entities or the fixed price change. A negative figure means the dynamic tariff was cheaper. Only the energy term is compared: power term, taxes and other charges are not included, and the tooltip of the block says so. It needs long-term statistics for both the price entity and the energy entity.
 
 ## Weekly heat map
 

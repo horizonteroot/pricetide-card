@@ -4,6 +4,20 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.1.2]
+
+### Changed
+
+- Fixed tariff comparison: the months of the year that are over are computed once from hourly statistics and remembered per device (localStorage). After the first load only the hourly statistics of the current month are requested. Changing the entities or the fixed price starts again.
+
+### Fixed
+
+- Exact fixed tariff calculation: it is computed hour by hour again (price × energy of each hour). The daily and monthly aggregates of 0.1.1 hid the effect of moving consumption to the cheap hours.
+
+### When updating
+
+- Nothing to configure. The first load on each device requests the hourly statistics of the year so far once; later loads only request the current month.
+
 ## [0.1.1]
 
 ### Added
@@ -13,7 +27,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Changed
 
-- Fixed tariff comparison: the year is requested by month and the current month by day instead of a year of hourly statistics. The figure is now an estimate based on daily and monthly mean prices; see "Fixed tariff" in the configuration.
+- Fixed tariff comparison: the year is requested by month and the current month by day instead of a year of hourly statistics (reverted in 0.1.2).
 - The hourly statistics request only covers the last 8 days (7-day trend and heat map).
 - README images are PNG files.
 
@@ -25,7 +39,6 @@ All notable changes to this project are documented here. The format follows [Kee
 
 - Nothing to change in existing configurations.
 - If the Schedule button did nothing on a wall tablet, the tablet user is probably not an administrator: add a `schedule_action` or a `schedule_entity` to the appliance instead of relying on `schedule_event`.
-- The "vs fixed tariff" figures can differ from 0.1.0 because of the new calculation.
 
 ## [0.1.0]
 

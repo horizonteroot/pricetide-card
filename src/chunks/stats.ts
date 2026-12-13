@@ -1,29 +1,29 @@
-// Long-term figures from recorder statistics, cached in memory. Hourly rows
-// feed the 7-day trend and the heat map; the fixed tariff comparison uses
-// daily rows for the current month and monthly rows for the rest of the year.
+// Long-term figures from hourly recorder statistics, cached in memory. The
+// fixed tariff comparison is always computed hour by hour; the sums of the
+// months that are over are kept in localStorage so they are requested once.
 
 import type { HomeAssistant } from '../types';
+import { dayStart, wall } from '../time';
 
 export interface HourStat {
-  /** Start of the period (hour, day or month), epoch ms. */
+  /** Start of the hour, epoch ms. */
   t: number;
-  /** Mean price of the period (entity unit), if known. */
+  /** Mean price of the hour (entity unit), if known. */
   p?: number;
-  /** Energy imported during the period in kWh, if known. */
+  /** Energy imported during the hour in kWh, if known. */
   e?: number;
 }
 
 const cache = new Map<string, Promise<HourStat[]>>();
 
-/** Price means and energy changes per period since `start`. */
+/** Hourly price means and energy changes since `start`. */
 export function loadStats(
   hass: HomeAssistant,
   price: string,
   energy: string | undefined,
   start: number,
-  period: 'hour' | 'day' | 'month' = 'hour',
 ): Promise<HourStat[]> {
-  const key = price + energy + start + period;
+  const key = price + energy + start;
   let hit = cache.get(key);
   if (!hit) {
     const ids = [price, energy].filter(Boolean) as string[];
@@ -34,7 +34,7 @@ export function loadStats(
               type: 'recorder/statistics_during_period',
               start_time: new Date(start).toISOString(),
               statistic_ids: ids,
-              period,
+              period: 'hour',
               types: ['mean', 'change'],
             },
           )
@@ -90,4 +90,95 @@ export function versusFixed(
       any = true;
     }
   return any ? diff : NaN;
+}
+
+/** Forget the requests kept in memory, as a page reload does. */
+export const resetStats = (): void => cache.clear();
+
+/** Sum of energy x price (entity unit) and of energy over [from, to). */
+export type Sums = [cost: number, energy: number];
+
+export function sums(rows: HourStat[], from: number, to: number): Sums {
+  const out: Sums = [0, 0];
+  for (const r of rows)
+    if (r.p !== undefined && r.e !== undefined && r.e > 0 && r.t >= from && r.t < to) {
+      out[0] += r.e * r.p;
+      out[1] += r.e;
+    }
+  return out;
+}
+
+/** Start of every month of the current year up to the current one, in the given zone. */
+export function monthsOf(now: number, tz?: string): number[] {
+  const d = wall(now, tz);
+  const out: number[] = [];
+  for (let i = 0; i <= d.getUTCMonth(); i++)
+    out.push(dayStart(Date.UTC(d.getUTCFullYear(), i, 1, 12), tz));
+  return out;
+}
+
+export interface FixedData {
+  /** Sums of the months of the year that are over. */
+  closed: Sums;
+  /** Sums of the current month. */
+  month: Sums;
+}
+
+/** Format version of the stored month sums. */
+const FORMAT = 1;
+/** A month is stored once its last hour has had time to reach the statistics. */
+const SETTLE = 2 * 3600000;
+
+/**
+ * Hour-by-hour sums for the fixed tariff comparison. The months that are
+ * over are read from localStorage, keyed by the entities, the fixed price
+ * and the month; only the missing ones and the current month are requested,
+ * in a single hourly request. Without localStorage everything is requested
+ * on every load.
+ */
+export function loadFixed(
+  hass: HomeAssistant,
+  price: string,
+  energy: string,
+  fixed: number,
+  months: number[],
+  now: number,
+): Promise<FixedData> {
+  const key = `pricetide-fixed:${FORMAT}:${price}|${energy}|${fixed}`;
+  let saved: Record<string, Sums> = {};
+  try {
+    saved = JSON.parse(localStorage.getItem(key) || '{}') || {};
+  } catch {
+    // No storage: every month is requested again.
+  }
+  const ok = (v: unknown): v is Sums =>
+    Array.isArray(v) && v.length === 2 && isFinite(v[0]) && isFinite(v[1]);
+  const month = months[months.length - 1];
+  const past = months.slice(0, -1);
+  const missing = past.filter((t) => !ok(saved[t]));
+  return loadStats(hass, price, energy, missing.length ? missing[0] : month).then((rows) => {
+    const closed: Sums = [0, 0];
+    const keep: Record<string, Sums> = {};
+    let fresh = false;
+    past.forEach((t, i) => {
+      const end = past[i + 1] || month;
+      const hit = saved[t];
+      const v = ok(hit) ? hit : sums(rows, t, end);
+      closed[0] += v[0];
+      closed[1] += v[1];
+      // Months of other years drop out; a month is kept once it has settled.
+      if (ok(hit)) keep[t] = hit;
+      else if (now >= end + SETTLE) {
+        keep[t] = v;
+        fresh = true;
+      }
+    });
+    if (fresh || Object.keys(saved).length !== Object.keys(keep).length)
+      try {
+        localStorage.setItem(key, JSON.stringify(keep));
+      } catch {
+        // Storage full or blocked.
+      }
+    return { closed, month: sums(rows, month, Infinity) };
+  });
 }

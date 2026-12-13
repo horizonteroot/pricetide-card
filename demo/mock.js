@@ -116,30 +116,6 @@ export function createHass({ tomorrow = true, dark = true, language = 'en' } = {
         const out = {};
         const start = Date.parse(msg.start_time);
         const hours = Math.max(0, Math.floor((Date.now() - start) / 3600000));
-        // Like the recorder: day and month periods aggregate the hourly rows.
-        const bucket = (t) => {
-          const d = new Date(t);
-          if (msg.period === 'month') return new Date(d.getFullYear(), d.getMonth(), 1).getTime();
-          if (msg.period === 'day')
-            return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
-          return t;
-        };
-        const fold = (rows) => {
-          const by = new Map();
-          for (const r of rows) {
-            const k = bucket(r.start);
-            const b = by.get(k) || { start: k, sum: 0, n: 0, change: 0 };
-            if (r.mean !== undefined) {
-              b.sum += r.mean;
-              b.n++;
-            }
-            if (r.change !== undefined) b.change += r.change;
-            by.set(k, b);
-          }
-          return [...by.values()].map((b) =>
-            b.n ? { start: b.start, mean: b.sum / b.n } : { start: b.start, change: b.change },
-          );
-        };
         for (const id of msg.statistic_ids) {
           out[id] = [];
           for (let i = 0; i < hours; i++) {
@@ -151,7 +127,6 @@ export function createHass({ tomorrow = true, dark = true, language = 'en' } = {
                 : { start: start + i * 3600000, mean: +(TODAY[h] * wobble).toFixed(5) },
             );
           }
-          if (msg.period && msg.period !== 'hour') out[id] = fold(out[id]);
         }
         return out;
       }

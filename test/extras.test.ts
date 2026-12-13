@@ -2,7 +2,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PriceTideCard } from '../src/pricetide-card';
 import createDetail from '../src/chunks/detail';
 import createHeatmap, { heat } from '../src/chunks/heatmap';
-import { meanPrice, versusFixed, type HourStat } from '../src/chunks/stats';
+import {
+  type FixedData,
+  type HourStat,
+  loadFixed,
+  meanPrice,
+  monthsOf,
+  resetStats,
+  sums,
+  versusFixed,
+} from '../src/chunks/stats';
 import { D0, H, hass, pvpc, TODAY, TOMORROW, TZ } from './helpers';
 import { benchConfig, benchExtras } from '../bench/scenario';
 
@@ -20,33 +29,18 @@ function statRows(energy = (_hour: number): number => 0.5): HourStat[] {
   return rows;
 }
 
-/** What the recorder returns for a day or month period: mean price and summed energy. */
-function fold(rows: HourStat[], period: string): HourStat[] {
-  if (period === 'hour') return rows;
-  const by = new Map<number, { t: number; sum: number; n: number; e: number }>();
-  for (const r of rows) {
-    // The rows are all in winter: Madrid is UTC+1.
-    const d = new Date(r.t + H);
-    const t =
-      Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), period === 'month' ? 1 : d.getUTCDate()) - H;
-    const b = by.get(t) || { t, sum: 0, n: 0, e: 0 };
-    b.sum += r.p!;
-    b.n++;
-    b.e += r.e!;
-    by.set(t, b);
-  }
-  return [...by.values()].map((b) => ({ t: b.t, p: b.sum / b.n, e: b.e }));
-}
-
 /** The PVPC sensor state is the price of the current hour. */
 const live = () => ({ ...pvpc(TODAY, TOMORROW), state: String(TODAY[17]) });
 
-function withStats(h = hass({ ...benchExtras(D0), 'sensor.pvpc': live() })) {
+function withStats(
+  energy?: (hour: number) => number,
+  h = hass({ ...benchExtras(D0), 'sensor.pvpc': live() }),
+) {
   const calls: any[] = [];
   h.callWS = (async (msg: any) => {
     calls.push(msg);
     if (msg.type !== 'recorder/statistics_during_period') return {};
-    const rows = fold(statRows(), msg.period).filter((r) => r.t >= Date.parse(msg.start_time));
+    const rows = statRows(energy).filter((r) => r.t >= Date.parse(msg.start_time));
     return {
       'sensor.pvpc': rows.map((r) => ({ start: r.t, mean: r.p })),
       'sensor.energy': rows.map((r) => ({ start: new Date(r.t).toISOString(), change: r.e })),
@@ -123,52 +117,169 @@ describe('fixed tariff and trend', () => {
   const MONTH = Date.UTC(2026, 11, 1) - H;
   const YEAR = Date.UTC(2026, 0, 1) - H;
   const signed = (v: number): string => (v > 0 ? '+' : '−') + Math.abs(v).toFixed(2) + ' €';
+  // All the consumption in the four cheapest hours of the night.
+  const shifted = (h: number): number => (h >= 2 && h < 6 ? 3 : 0);
+  const requests = (calls: any[]): string[] =>
+    calls.filter((c) => c.type === 'recorder/statistics_during_period').map((c) => c.start_time);
 
-  it('asks for the month by day and the year by month, once, and shows the same figures', async () => {
-    const { h, calls } = withStats();
+  beforeEach(() => resetStats());
+
+  it('is computed hour by hour: shifted consumption gives the exact figure', async () => {
+    const { h, calls } = withStats(shifted);
     const card = await mount(full, h);
-    const stats = calls.filter((c) => c.type === 'recorder/statistics_during_period');
-    expect(stats.map((c) => c.period).sort()).toEqual(['day', 'hour', 'month']);
-    const by = (period: string): any => stats.find((c) => c.period === period);
-    expect(by('day').start_time).toBe(new Date(MONTH).toISOString());
-    expect(by('day').statistic_ids).toEqual(['sensor.pvpc', 'sensor.energy']);
-    expect(by('month').start_time).toBe(new Date(YEAR).toISOString());
-    // The hourly request only covers the last days and carries no energy.
-    expect(by('hour').start_time).toBe(new Date(D0 - 8 * 24 * H).toISOString());
-    expect(by('hour').statistic_ids).toEqual(['sensor.pvpc']);
-    // Same figures as the hourly calculation over the whole year.
-    const hourly = statRows();
+    const hourly = statRows(shifted);
+    const year = versusFixed(hourly, 0.139, 1, 0, Infinity);
+    expect(year).toBeCloseTo(-17.11, 2);
     expect(text(card, '#s2')).toBe(signed(versusFixed(hourly, 0.139, 1, MONTH, Infinity)));
-    expect(text(card, '#s2b')).toBe(
-      'this month · ' + signed(versusFixed(hourly, 0.139, 1, 0, Infinity)) + ' this year',
-    );
+    expect(text(card, '#s2b')).toBe('this month · ' + signed(year) + ' this year');
     expect(root(card).getElementById('s2')!.parentElement!.title).toContain('Energy term only');
     expect(text(card, '#s3')).toBe('−12 % vs today');
     expect(text(card, '#s3b')).toBe('−20 % vs 7-day average');
+    // First load: the year so far for the tariff and 8 days for the trend, both hourly.
+    const stats = calls.filter((c) => c.type === 'recorder/statistics_during_period');
+    expect(stats.every((c) => c.period === 'hour')).toBe(true);
+    expect(requests(calls).sort()).toEqual(
+      [new Date(YEAR).toISOString(), new Date(D0 - 8 * 24 * H).toISOString()].sort(),
+    );
     card.hass = { ...h, states: { ...h.states, 'sensor.power': { state: '900', attributes: {} } } };
     await settle(card);
-    expect(calls.filter((c) => c.type === 'recorder/statistics_during_period')).toHaveLength(3);
+    expect(requests(calls)).toHaveLength(2);
   });
 
-  it('aggregated periods equal the hourly sum when consumption is even within each period', () => {
-    const hourly = statRows();
-    for (const period of ['day', 'month'])
-      expect(versusFixed(fold(hourly, period), 0.139, 1, 0, Infinity)).toBeCloseTo(
-        versusFixed(hourly, 0.139, 1, 0, Infinity),
-        9,
-      );
-  });
+  describe('month cache', () => {
+    const args = ['sensor.pvpc', 'sensor.energy', 0.139] as const;
+    const months = monthsOf(NOW, TZ);
+    const exact = (data: FixedData, fixed = 0.139): number =>
+      data.closed[0] + data.month[0] - (data.closed[1] + data.month[1]) * fixed;
 
-  it('aggregated periods are an estimate when consumption follows the price', () => {
-    // All the consumption in the four cheapest hours of the night.
-    const shifted = statRows((h) => (h >= 2 && h < 6 ? 3 : 0));
-    const exact = versusFixed(shifted, 0.139, 1, 0, Infinity);
-    const daily = versusFixed(fold(shifted, 'day'), 0.139, 1, 0, Infinity);
-    // The daily mean price hides the shift: the estimate is less favourable.
-    expect(exact).toBeLessThan(0);
-    expect(daily).toBeGreaterThan(exact);
-    // With this profile the hourly figure is about -17 EUR and the daily estimate about +21 EUR.
-    expect(daily).toBeGreaterThan(0);
+    it('a closed month in the cache is not requested again', async () => {
+      const { h, calls } = withStats(shifted);
+      const first = await loadFixed(h, ...args, months, NOW);
+      expect(requests(calls)).toEqual([new Date(YEAR).toISOString()]);
+      expect(months).toHaveLength(12);
+      resetStats(); // page reload
+      const again = await loadFixed(h, ...args, months, NOW);
+      expect(requests(calls)).toEqual([
+        new Date(YEAR).toISOString(),
+        new Date(MONTH).toISOString(),
+      ]);
+      expect(again).toEqual(first);
+      expect(exact(again)).toBeCloseTo(versusFixed(statRows(shifted), 0.139, 1, 0, Infinity), 9);
+      // Same page: the request of the month is reused from memory.
+      await loadFixed(h, ...args, months, NOW);
+      expect(requests(calls)).toHaveLength(2);
+    });
+
+    it('changing the fixed price or an entity invalidates the cache', async () => {
+      const { h, calls } = withStats(shifted);
+      await loadFixed(h, ...args, months, NOW);
+      for (const other of [
+        ['sensor.pvpc', 'sensor.energy', 0.15],
+        ['sensor.pvpc', 'sensor.energy_2', 0.139],
+        ['sensor.pvpc_2', 'sensor.energy', 0.139],
+      ] as [string, string, number][]) {
+        resetStats();
+        calls.length = 0;
+        await loadFixed(h, ...other, months, NOW);
+        expect(requests(calls)).toEqual([new Date(YEAR).toISOString()]);
+      }
+      // The original configuration still has its months.
+      resetStats();
+      calls.length = 0;
+      await loadFixed(h, ...args, months, NOW);
+      expect(requests(calls)).toEqual([new Date(MONTH).toISOString()]);
+    });
+
+    it('a damaged or old-format entry is ignored', async () => {
+      const { h, calls } = withStats(shifted);
+      const good = await loadFixed(h, ...args, months, NOW);
+      const key = Object.keys(localStorage).find((k) => k.startsWith('pricetide-fixed:'))!;
+      expect(key).toBe('pricetide-fixed:1:sensor.pvpc|sensor.energy|0.139');
+      const saved = JSON.parse(localStorage.getItem(key)!);
+      expect(Object.keys(saved)).toHaveLength(11);
+      saved[months[10]] = 'x';
+      localStorage.setItem(key, JSON.stringify(saved));
+      resetStats();
+      calls.length = 0;
+      expect(await loadFixed(h, ...args, months, NOW)).toEqual(good);
+      expect(requests(calls)).toEqual([new Date(months[10]).toISOString()]);
+    });
+
+    it('without localStorage everything is requested on every load', async () => {
+      const blocked = (): never => {
+        throw new Error('blocked');
+      };
+      vi.stubGlobal('localStorage', { getItem: blocked, setItem: blocked });
+      const { h, calls } = withStats(shifted);
+      const first = await loadFixed(h, ...args, months, NOW);
+      resetStats();
+      expect(await loadFixed(h, ...args, months, NOW)).toEqual(first);
+      expect(requests(calls)).toEqual([new Date(YEAR).toISOString(), new Date(YEAR).toISOString()]);
+      vi.unstubAllGlobals();
+    });
+
+    // Local midnight of the first day of a month, as UTC hours to add.
+    const zones: [string, number][] = [
+      ['UTC', 0],
+      ['Europe/Madrid', -1],
+      ['America/New_York', 5],
+    ];
+    for (const [tz, shift] of zones) {
+      const local = (y: number, m: number, d = 1, hour = 0): number =>
+        Date.UTC(y, m, d, hour) + shift * H;
+
+      // New York is still on summer time at midnight on 1 November 2026.
+      const november = local(2026, 10) - (tz === 'America/New_York' ? H : 0);
+
+      it(`month change and new year in ${tz}`, async () => {
+        const { h, calls } = withStats(shifted);
+        const load = (now: number): Promise<FixedData> => {
+          resetStats();
+          calls.length = 0;
+          return loadFixed(h, ...args, monthsOf(now, tz), now);
+        };
+        // Last minute of November: eleven months, ten of them closed.
+        let now = local(2026, 11) - 60000;
+        expect(monthsOf(now, tz)).toHaveLength(11);
+        expect(monthsOf(now, tz)[10]).toBe(november);
+        await load(now);
+        expect(requests(calls)).toEqual([new Date(local(2026, 0)).toISOString()]);
+        // One minute into December: November is over but not settled, so it
+        // is requested and not stored yet.
+        now = local(2026, 11) + 60000;
+        expect(monthsOf(now, tz)[11]).toBe(local(2026, 11));
+        await load(now);
+        expect(requests(calls)).toEqual([new Date(november).toISOString()]);
+        await load(now);
+        expect(requests(calls)).toEqual([new Date(november).toISOString()]);
+        // Three hours later it is stored; from then on only December is requested.
+        now = local(2026, 11, 1, 3);
+        await load(now);
+        expect(requests(calls)).toEqual([new Date(november).toISOString()]);
+        const data = await load(now);
+        expect(requests(calls)).toEqual([new Date(local(2026, 11)).toISOString()]);
+        expect(data.closed[1] + data.month[1]).toBeCloseTo(
+          sums(statRows(shifted), local(2026, 0), Infinity)[1],
+          9,
+        );
+        // Last minute of the year is still December 2026.
+        now = local(2027, 0) - 60000;
+        expect(monthsOf(now, tz)).toHaveLength(12);
+        // New year: a single month, nothing from the year before.
+        now = local(2027, 0) + 60000;
+        expect(monthsOf(now, tz)).toEqual([local(2027, 0)]);
+        const fresh = await load(now);
+        expect(requests(calls)).toEqual([new Date(local(2027, 0)).toISOString()]);
+        expect(fresh.closed).toEqual([0, 0]);
+        // The months of the old year are dropped from storage on the next write.
+        now = local(2027, 1, 1, 3);
+        await load(now);
+        const key = Object.keys(localStorage).find((k) => k.startsWith('pricetide-fixed:'))!;
+        expect(Object.keys(JSON.parse(localStorage.getItem(key)!))).toEqual([
+          String(local(2027, 0)),
+        ]);
+      });
+    }
   });
 });
 
