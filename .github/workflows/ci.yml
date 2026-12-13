@@ -1,0 +1,36 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Lint, test, bench, build and performance
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm lint
+      - run: pnpm test
+      - run: pnpm bench
+      - run: pnpm build
+      - name: dist/ matches the build
+        run: |
+          git add --intent-to-add dist
+          git diff --exit-code -- dist
+      - name: Size budgets
+        run: pnpm size
+      - name: Install Chromium
+        run: pnpm exec playwright install --with-deps chromium
+      - name: Performance (CPU 4x slower)
+        run: pnpm perf

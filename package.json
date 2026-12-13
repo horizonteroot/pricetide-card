@@ -1,0 +1,40 @@
+{
+  "name": "pricetide-card",
+  "version": "0.1.0",
+  "description": "Home Assistant electricity price card: 48-hour timeline and dial, cheapest and most expensive times, best-time windows",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/horizonteroot/pricetide-card.git"
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "lint": "eslint . && prettier --check .",
+    "format": "prettier --write .",
+    "test": "vitest run",
+    "bench": "vitest run --config vitest.bench.config.ts --disable-console-intercept",
+    "perf": "node scripts/perf.mjs",
+    "size": "node scripts/size.mjs",
+    "demo": "node scripts/serve.mjs"
+  },
+  "dependencies": {
+    "lit": "^3.3.0"
+  },
+  "packageManager": "pnpm@12.29.0",
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@types/node": "^26.6.12",
+    "eslint": "^10.17.0",
+    "eslint-config-prettier": "^10.2.0",
+    "happy-dom": "^21.0.4",
+    "playwright": "^1.66.0",
+    "prettier": "^3.10.2",
+    "terser": "^5.51.4",
+    "typescript": "~5.9.3",
+    "typescript-eslint": "^8.75.0",
+    "vite": "^8.4.2",
+    "vitest": "^5.1.2"
+  }
+}
