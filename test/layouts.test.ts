@@ -337,6 +337,58 @@ describe('full layout with every extra', () => {
     expect(events[0].start).toBe(new Date(D0 + 26 * H).toISOString());
   });
 
+  it('Schedule calls the configured action, which needs no administrator', async () => {
+    const h = hass(states());
+    const calls: any[] = [];
+    h.callService = async (...args: any[]) => void calls.push(args);
+    h.callApi = async (...args: any[]) => (calls.push(['api', ...args]), {} as any);
+    const window = {
+      appliance: 'EV charger',
+      start: new Date(D0 + 26 * H).toISOString(),
+      end: new Date(D0 + 30 * H).toISOString(),
+      avg_price: 0.08075,
+    };
+    const card = await mount(
+      {
+        ...full,
+        appliances: [
+          {
+            name: 'EV charger',
+            duration: 240,
+            schedule_action: {
+              action: 'script.turn_on',
+              target: { entity_id: 'script.schedule_ev' },
+              data: { variables: { amps: 16 } },
+            },
+          },
+          { name: 'EV charger', duration: 240, schedule_action: 'script.schedule_ev' },
+          {
+            name: 'EV charger',
+            duration: 240,
+            schedule_action: { action: 'notify.tablet', data: { message: 'EV' } },
+          },
+          { name: 'Dryer', duration: 60 },
+        ],
+      },
+      [1200, 900],
+      h,
+    );
+    const buttons = root(card).querySelectorAll('[data-act="sched"]');
+    // No helper, action or event: no button.
+    expect(buttons).toHaveLength(3);
+    buttons.forEach((b) => (b as HTMLElement).click());
+    expect(calls).toEqual([
+      [
+        'script',
+        'turn_on',
+        { variables: { amps: 16, ...window } },
+        { entity_id: 'script.schedule_ev' },
+      ],
+      ['script', 'schedule_ev', window, undefined],
+      ['notify', 'tablet', { message: 'EV', ...window }, undefined],
+    ]);
+  });
+
   it('stays under 300 elements in the worst case', async () => {
     const card = await mount(full, [1200, 900]);
     expect(root(card).querySelectorAll('*').length).toBeLessThanOrEqual(300);

@@ -28,9 +28,9 @@ PVPC first, multi-provider, extremely light.
 - **Light.** One 19 KB file (gzip) for the card. Appliances, the heat map and the editor are separate files loaded only when used. No continuous animation, no timers while hidden. See [Performance](#performance).
 - **Visual editor** for every option, with an importer for pvpc-hourly-pricing-card.
 
-| Dial                               | Tomorrow's prices arriving                               |
-| ---------------------------------- | -------------------------------------------------------- |
-| ![Dial view](docs/images/dial.svg) | ![Arrival of tomorrow's prices](docs/images/arrival.svg) |
+| Dial                               | Tomorrow's prices arriving                                       |
+| ---------------------------------- | ---------------------------------------------------------------- |
+| ![Dial view](docs/images/dial.png) | ![Notice when tomorrow's prices arrive](docs/images/arrival.png) |
 
 ## Installation
 
@@ -77,7 +77,10 @@ appliances:
     energy_kwh: 28
     earliest: '22:00'
     latest: '08:00'
-    schedule_entity: input_datetime.ev_charge_start
+    schedule_action:
+      action: script.turn_on
+      target:
+        entity_id: script.schedule_ev_charge
   - name: Water heater
     icon: mdi:water-boiler
     duration: 120
@@ -113,7 +116,7 @@ Every option is described in [docs/configuration.md](docs/configuration.md).
 | `small`       | 6 × 2                 | Current price (or surplus price with `kind: injection`), its level and the next extreme |
 | `chip`        | 6 × 1                 | Current price and trend                                                                 |
 
-<img src="docs/images/sizes.svg" alt="large, medium_plus, medium and two small cards at real scale" width="432">
+<img src="docs/images/sizes.png" alt="large, medium_plus, medium and two small cards at real scale" width="432">
 
 On phones (cards narrower than 400 px) `full` becomes a single column with the appliances behind "Show more", and every control is at least 44 px tall.
 
@@ -121,28 +124,34 @@ On phones (cards narrower than 400 px) `full` becomes a single column with the a
 
 A column that works well on a wall tablet: one `medium_plus` card with two `small` cards below, one for the price and one for the surplus price.
 
-<img src="docs/images/tablet.svg" alt="Tablet column: medium_plus and two small cards" width="432">
+<img src="docs/images/tablet.png" alt="Tablet column: medium_plus and two small cards" width="432">
+
+In a sections dashboard, add the three cards directly to the section (these are the entries of the section's `cards:` list). Do not wrap them in a `type: grid` card: inside it `grid_options` is ignored.
 
 ```yaml
-type: grid
-cards:
-  - type: custom:pricetide-card
-    entity: sensor.esios_pvpc
-    entity_injection: sensor.esios_injection_price
-    layout: medium_plus
-    grid_options: { columns: 12, rows: 4 }
-  - type: custom:pricetide-card
-    entity: sensor.esios_pvpc
-    entity_injection: sensor.esios_injection_price
-    layout: small
-    kind: price
-    grid_options: { columns: 6, rows: 2 }
-  - type: custom:pricetide-card
-    entity: sensor.esios_pvpc
-    entity_injection: sensor.esios_injection_price
-    layout: small
-    kind: injection
-    grid_options: { columns: 6, rows: 2 }
+- type: custom:pricetide-card
+  entity: sensor.esios_pvpc
+  entity_injection: sensor.esios_injection_price
+  layout: medium_plus
+  grid_options:
+    columns: 12
+    rows: 4
+- type: custom:pricetide-card
+  entity: sensor.esios_pvpc
+  entity_injection: sensor.esios_injection_price
+  layout: small
+  kind: price
+  grid_options:
+    columns: 6
+    rows: 2
+- type: custom:pricetide-card
+  entity: sensor.esios_pvpc
+  entity_injection: sensor.esios_injection_price
+  layout: small
+  kind: injection
+  grid_options:
+    columns: 6
+    rows: 2
 ```
 
 ## Main options
@@ -180,9 +189,26 @@ Attributes, units and the generic adapter are documented in [docs/data-sources.m
 
 ## Scheduling an appliance
 
-Each appliance row can show a **Schedule** button. It writes the start of the best window to an `input_datetime` (`schedule_entity`), and with `schedule_event: true` it also fires the event `pricetide_window_selected` with `appliance`, `start`, `end` and `avg_price`.
+Each appliance row can show a **Schedule** button. There are three ways to act on it, and they can be combined:
 
-With a helper, the automation is a plain time trigger:
+| Way    | Option                        | What it does                                                     | Works for      |
+| ------ | ----------------------------- | ---------------------------------------------------------------- | -------------- |
+| Helper | `schedule_entity` (appliance) | Writes the start of the best window to an `input_datetime`       | Every user     |
+| Action | `schedule_action` (appliance) | Calls a service with `appliance`, `start`, `end` and `avg_price` | Every user     |
+| Event  | `schedule_event: true` (card) | Fires `pricetide_window_selected` with the same four values      | Administrators |
+
+Wall tablets usually run with a normal user: use the helper or the action there. Firing an event from a card goes through the Home Assistant REST API, which only administrators may use.
+
+### Helper
+
+```yaml
+appliances:
+  - name: Dishwasher
+    duration: 60
+    schedule_entity: input_datetime.dishwasher_start
+```
+
+The automation is a plain time trigger:
 
 ```yaml
 automation:
@@ -196,7 +222,43 @@ automation:
           entity_id: switch.dishwasher
 ```
 
-With the event:
+### Action
+
+```yaml
+appliances:
+  - name: Dishwasher
+    duration: 60
+    schedule_action:
+      action: script.turn_on
+      target:
+        entity_id: script.schedule_appliance
+```
+
+With `script.turn_on` the four values arrive as script variables. `start` and `end` are ISO 8601 timestamps:
+
+```yaml
+script:
+  schedule_appliance:
+    sequence:
+      - action: notify.notify
+        data:
+          message: >-
+            {{ appliance }} will run at
+            {{ as_timestamp(start) | timestamp_custom('%H:%M') }}
+            ({{ avg_price }} €/kWh)
+      - wait_template: '{{ now() >= as_datetime(start) }}'
+      - action: switch.turn_on
+        target:
+          entity_id: switch.dishwasher
+```
+
+Any other service receives the four values merged into its `data`. The short form `schedule_action: script.schedule_appliance` calls the script directly with them as fields.
+
+### Event
+
+```yaml
+schedule_event: true
+```
 
 ```yaml
 automation:
@@ -212,8 +274,6 @@ automation:
             {{ as_timestamp(trigger.event.data.start) | timestamp_custom('%H:%M') }}
             ({{ trigger.event.data.avg_price }} €/kWh)
 ```
-
-Firing events from a card uses the Home Assistant REST API and needs an administrator user. The helper works for every user.
 
 ## Migrating from pvpc-hourly-pricing-card
 
@@ -240,6 +300,7 @@ PriceTide is built for wall tablets that stay on all day:
 - Only `transform` and `opacity` are animated. No blur, shadows, filters or gradients.
 - Nothing animates continuously. One shared minute timer moves the "now" marker, and it stops while the card is off screen or the tab is hidden.
 - A Home Assistant update that does not touch the configured entities takes a fraction of a microsecond and renders nothing.
+- The main thread stays almost idle: well under 1 % busy on a wall tablet column with the CPU throttled 4×.
 - At most 300 DOM nodes in the largest layout; bars are drawn as one path per colour.
 - `performance_mode: auto` switches to `lite` on modest hardware (reduced motion, 4 cores or fewer, 2 GB or less, data saver, or long tasks during the first minute).
 

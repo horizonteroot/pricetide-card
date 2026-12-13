@@ -11,13 +11,33 @@ const SOURCES: Record<string, any> = { detail: createDetail, heatmap: createHeat
 PriceTideCard.load = async (name: string) => ({ default: SOURCES[name] });
 
 /** Hourly statistics for the 40 days before D0 + 18 h. */
-function statRows(): HourStat[] {
+function statRows(energy = (_hour: number): number => 0.5): HourStat[] {
   const rows: HourStat[] = [];
   for (let t = D0 - 40 * 24 * H; t < D0 + 18 * H; t += H) {
-    const h = Math.round((t - D0) / H);
-    rows.push({ t, p: TODAY[((h % 24) + 24) % 24] * 1.1, e: 0.5 });
+    const h = ((Math.round((t - D0) / H) % 24) + 24) % 24;
+    rows.push({ t, p: TODAY[h] * 1.1, e: energy(h) });
   }
   return rows;
+}
+
+/** What the recorder returns for a day or month period: mean price and summed energy. */
+function fold(rows: HourStat[], period: string): HourStat[] {
+  if (period === 'hour') return rows;
+  const by = new Map<number, { t: number; sum: number; n: number; e: number }>();
+  for (const r of rows) {
+    const d = new Date(r.t);
+    const t = new Date(
+      d.getFullYear(),
+      d.getMonth(),
+      period === 'month' ? 1 : d.getDate(),
+    ).getTime();
+    const b = by.get(t) || { t, sum: 0, n: 0, e: 0 };
+    b.sum += r.p!;
+    b.n++;
+    b.e += r.e!;
+    by.set(t, b);
+  }
+  return [...by.values()].map((b) => ({ t: b.t, p: b.sum / b.n, e: b.e }));
 }
 
 /** The PVPC sensor state is the price of the current hour. */
@@ -28,7 +48,7 @@ function withStats(h = hass({ ...benchExtras(D0), 'sensor.pvpc': live() })) {
   h.callWS = (async (msg: any) => {
     calls.push(msg);
     if (msg.type !== 'recorder/statistics_during_period') return {};
-    const rows = statRows();
+    const rows = fold(statRows(), msg.period).filter((r) => r.t >= Date.parse(msg.start_time));
     return {
       'sensor.pvpc': rows.map((r) => ({ start: r.t, mean: r.p })),
       'sensor.energy': rows.map((r) => ({ start: new Date(r.t).toISOString(), change: r.e })),
@@ -102,21 +122,55 @@ describe('statistics', () => {
 });
 
 describe('fixed tariff and trend', () => {
-  it('makes one cached statistics request and shows month, year and the 7-day trend', async () => {
+  const MONTH = new Date(2026, 11, 1).getTime();
+  const YEAR = new Date(2026, 0, 1).getTime();
+  const signed = (v: number): string => (v > 0 ? '+' : '−') + Math.abs(v).toFixed(2) + ' €';
+
+  it('asks for the month by day and the year by month, once, and shows the same figures', async () => {
     const { h, calls } = withStats();
     const card = await mount(full, h);
     const stats = calls.filter((c) => c.type === 'recorder/statistics_during_period');
-    expect(stats).toHaveLength(1);
-    expect(stats[0].statistic_ids).toEqual(['sensor.pvpc', 'sensor.energy']);
-    expect(stats[0].start_time).toBe(new Date(Date.UTC(2025, 11, 31, 23)).toISOString());
-    expect(text(card, '#s2')).toMatch(/^[+−]\d+\.\d\d €$/);
-    expect(text(card, '#s2b')).toMatch(/^this month · [+−]\d+\.\d\d € this year$/);
+    expect(stats.map((c) => c.period).sort()).toEqual(['day', 'hour', 'month']);
+    const by = (period: string): any => stats.find((c) => c.period === period);
+    expect(by('day').start_time).toBe(new Date(MONTH).toISOString());
+    expect(by('day').statistic_ids).toEqual(['sensor.pvpc', 'sensor.energy']);
+    expect(by('month').start_time).toBe(new Date(YEAR).toISOString());
+    // The hourly request only covers the last days and carries no energy.
+    expect(by('hour').start_time).toBe(new Date(D0 - 8 * 24 * H).toISOString());
+    expect(by('hour').statistic_ids).toEqual(['sensor.pvpc']);
+    // Same figures as the hourly calculation over the whole year.
+    const hourly = statRows();
+    expect(text(card, '#s2')).toBe(signed(versusFixed(hourly, 0.139, 1, MONTH, Infinity)));
+    expect(text(card, '#s2b')).toBe(
+      'this month · ' + signed(versusFixed(hourly, 0.139, 1, 0, Infinity)) + ' this year',
+    );
     expect(root(card).getElementById('s2')!.parentElement!.title).toContain('Energy term only');
     expect(text(card, '#s3')).toBe('−12 % vs today');
     expect(text(card, '#s3b')).toBe('−20 % vs 7-day average');
     card.hass = { ...h, states: { ...h.states, 'sensor.power': { state: '900', attributes: {} } } };
     await settle(card);
-    expect(calls.filter((c) => c.type === 'recorder/statistics_during_period')).toHaveLength(1);
+    expect(calls.filter((c) => c.type === 'recorder/statistics_during_period')).toHaveLength(3);
+  });
+
+  it('aggregated periods equal the hourly sum when consumption is even within each period', () => {
+    const hourly = statRows();
+    for (const period of ['day', 'month'])
+      expect(versusFixed(fold(hourly, period), 0.139, 1, 0, Infinity)).toBeCloseTo(
+        versusFixed(hourly, 0.139, 1, 0, Infinity),
+        9,
+      );
+  });
+
+  it('aggregated periods are an estimate when consumption follows the price', () => {
+    // All the consumption in the four cheapest hours of the night.
+    const shifted = statRows((h) => (h >= 2 && h < 6 ? 3 : 0));
+    const exact = versusFixed(shifted, 0.139, 1, 0, Infinity);
+    const daily = versusFixed(fold(shifted, 'day'), 0.139, 1, 0, Infinity);
+    // The daily mean price hides the shift: the estimate is less favourable.
+    expect(exact).toBeLessThan(0);
+    expect(daily).toBeGreaterThan(exact);
+    // With this profile the hourly figure is about -17 EUR and the daily estimate about +21 EUR.
+    expect(daily).toBeGreaterThan(0);
   });
 });
 

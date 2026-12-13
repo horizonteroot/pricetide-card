@@ -1,27 +1,29 @@
-// Long-term figures from recorder statistics: one request, cached in memory
-// for the day and summarised in localStorage.
+// Long-term figures from recorder statistics, cached in memory. Hourly rows
+// feed the 7-day trend and the heat map; the fixed tariff comparison uses
+// daily rows for the current month and monthly rows for the rest of the year.
 
 import type { HomeAssistant } from '../types';
 
 export interface HourStat {
-  /** Start of the hour, epoch ms. */
+  /** Start of the period (hour, day or month), epoch ms. */
   t: number;
-  /** Mean price of the hour (entity unit), if known. */
+  /** Mean price of the period (entity unit), if known. */
   p?: number;
-  /** Energy imported during the hour in kWh, if known. */
+  /** Energy imported during the period in kWh, if known. */
   e?: number;
 }
 
 const cache = new Map<string, Promise<HourStat[]>>();
 
-/** Hourly price means and energy changes since `start`. */
+/** Price means and energy changes per period since `start`. */
 export function loadStats(
   hass: HomeAssistant,
   price: string,
   energy: string | undefined,
   start: number,
+  period: 'hour' | 'day' | 'month' = 'hour',
 ): Promise<HourStat[]> {
-  const key = price + energy + start;
+  const key = price + energy + start + period;
   let hit = cache.get(key);
   if (!hit) {
     const ids = [price, energy].filter(Boolean) as string[];
@@ -32,7 +34,7 @@ export function loadStats(
               type: 'recorder/statistics_during_period',
               start_time: new Date(start).toISOString(),
               statistic_ids: ids,
-              period: 'hour',
+              period,
               types: ['mean', 'change'],
             },
           )

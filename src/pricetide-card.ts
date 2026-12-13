@@ -15,7 +15,7 @@ import { needle, selArc } from './views/dial';
 import { body, type Ctx, type Detail } from './render';
 import { styles } from './styles';
 
-export const VERSION = '0.1.0';
+export const VERSION = '0.1.1';
 
 const VIEW_KEY = 'pricetide-view';
 const chunks: Record<string, Promise<any>> = {};

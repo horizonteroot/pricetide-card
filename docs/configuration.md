@@ -89,26 +89,27 @@ appliances:
     schedule_entity: input_datetime.dishwasher_start
 ```
 
-| Option            | Default  | Description                                                                                 |
-| ----------------- | -------- | ------------------------------------------------------------------------------------------- |
-| `name`            | required | Name shown on the row.                                                                      |
-| `icon`            |          | Icon, for example `mdi:dishwasher`.                                                         |
-| `duration`        | required | Run time in minutes, rounded up to the price resolution.                                    |
-| `contiguous`      | `true`   | `false` picks the cheapest slots even if they are apart (pool pump).                        |
-| `earliest`        |          | Not before this local time (`HH:MM`).                                                       |
-| `latest`          |          | Must end by this local time. The range can cross midnight (`22:00` to `08:00`).             |
-| `use_solar`       | `false`  | Choose the window with the effective price with solar.                                      |
-| `energy_kwh`      |          | Energy of one run. Enables "Save X € vs now".                                               |
-| `schedule_entity` |          | `input_datetime` (with date and time) that the Schedule button fills with the window start. |
+| Option            | Default  | Description                                                                                                                                                                                                                                                                                                                                    |
+| ----------------- | -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `name`            | required | Name shown on the row.                                                                                                                                                                                                                                                                                                                         |
+| `icon`            |          | Icon, for example `mdi:dishwasher`.                                                                                                                                                                                                                                                                                                            |
+| `duration`        | required | Run time in minutes, rounded up to the price resolution.                                                                                                                                                                                                                                                                                       |
+| `contiguous`      | `true`   | `false` picks the cheapest slots even if they are apart (pool pump).                                                                                                                                                                                                                                                                           |
+| `earliest`        |          | Not before this local time (`HH:MM`).                                                                                                                                                                                                                                                                                                          |
+| `latest`          |          | Must end by this local time. The range can cross midnight (`22:00` to `08:00`).                                                                                                                                                                                                                                                                |
+| `use_solar`       | `false`  | Choose the window with the effective price with solar.                                                                                                                                                                                                                                                                                         |
+| `energy_kwh`      |          | Energy of one run. Enables "Save X € vs now".                                                                                                                                                                                                                                                                                                  |
+| `schedule_entity` |          | `input_datetime` (with date and time) that the Schedule button fills with the window start.                                                                                                                                                                                                                                                    |
+| `schedule_action` |          | Service called by the Schedule button: `action` (`domain.service`), optional `target` and `data`. It receives `appliance`, `start`, `end` (ISO 8601) and `avg_price`, inside `variables` for `script.turn_on` and merged into `data` for any other service. A plain string such as `script.my_script` is the short form. Works for every user. |
 
 Card-level options:
 
-| Option           | Default | Description                                                                                                                                          |
-| ---------------- | ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `avoid`          | `true`  | "Avoid" row with the most expensive hours ahead.                                                                                                     |
-| `schedule_event` | `false` | The Schedule button also fires `pricetide_window_selected` with `appliance`, `start`, `end` (ISO 8601) and `avg_price`. Needs an administrator user. |
+| Option           | Default | Description                                                                                                                                                                                          |
+| ---------------- | ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `avoid`          | `true`  | "Avoid" row with the most expensive hours ahead.                                                                                                                                                     |
+| `schedule_event` | `false` | The Schedule button also fires `pricetide_window_selected` with `appliance`, `start`, `end` (ISO 8601) and `avg_price`. Needs an administrator user; `schedule_entity` and `schedule_action` do not. |
 
-The Schedule button appears when the appliance has a `schedule_entity` or `schedule_event` is on. The windows are searched from now until the end of the known prices.
+The Schedule button appears when the appliance has a `schedule_entity` or a `schedule_action`, or `schedule_event` is on. The README has an example of each. The windows are searched from now until the end of the known prices.
 
 ## Solar
 
@@ -142,7 +143,7 @@ fixed_tariff:
   label: Fixed 24h
 ```
 
-Shows what the dynamic tariff has cost compared with a fixed price per kWh, for the current month and the current year: the hourly consumption (`energy_entity`) multiplied by the difference between the hourly price and the fixed one. A negative figure means the dynamic tariff was cheaper. Only the energy term is compared: power term, taxes and other charges are not included, and the tooltip of the block says so. It needs long-term statistics for both the price entity and the energy entity.
+Shows what the dynamic tariff has cost compared with a fixed price per kWh, for the current month and the current year. The current month is added up day by day (the consumption of each day multiplied by the difference between its mean price and the fixed one) and the earlier months of the year month by month. Two small statistics requests cover it, cached for the day. Because mean prices are used, the figure is an estimate: it is exact when consumption is spread evenly through each day, and it understates the saving of a household that moves its consumption to the cheap hours. A negative figure means the dynamic tariff was cheaper. Only the energy term is compared: power term, taxes and other charges are not included, and the tooltip of the block says so. It needs long-term statistics for both the price entity and the energy entity.
 
 ## Weekly heat map
 
@@ -184,6 +185,36 @@ The card follows the Home Assistant theme: text and background colours, the font
 `lite` removes animated counters, the magnifier, the arrival animation, view transitions and vibration. `auto` chooses `lite` when the browser asks for reduced motion, the device has 4 cores or fewer or 2 GB of memory or less, data saver is on, or more than three long tasks are seen during the first minute. See [performance.md](performance.md).
 
 ## Examples
+
+### Wall tablet column
+
+One `medium_plus` card with a `small` price card and a `small` surplus card below. In a sections dashboard the three cards go directly in the section, not inside a `type: grid` card, where `grid_options` is ignored.
+
+```yaml
+- type: custom:pricetide-card
+  entity: sensor.esios_pvpc
+  entity_injection: sensor.esios_injection_price
+  layout: medium_plus
+  grid_options:
+    columns: 12
+    rows: 4
+- type: custom:pricetide-card
+  entity: sensor.esios_pvpc
+  entity_injection: sensor.esios_injection_price
+  layout: small
+  kind: price
+  grid_options:
+    columns: 6
+    rows: 2
+- type: custom:pricetide-card
+  entity: sensor.esios_pvpc
+  entity_injection: sensor.esios_injection_price
+  layout: small
+  kind: injection
+  grid_options:
+    columns: 6
+    rows: 2
+```
 
 ### Phone
 

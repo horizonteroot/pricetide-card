@@ -32,9 +32,9 @@ PriceTide is meant to stay on screen all day on a wall tablet, so performance is
 | File                   | Loaded                                   | Budget (gzip) | Size (gzip) |
 | ---------------------- | ---------------------------------------- | ------------- | ----------- |
 | `pricetide-card.js`    | Always                                   | 20 KB         | 18.88 KB    |
-| `pricetide-detail.js`  | Full layout, or first touch on the chart | 15 KB         | 8.37 KB     |
+| `pricetide-detail.js`  | Full layout, or first touch on the chart | 15 KB         | 8.60 KB     |
 | `pricetide-heatmap.js` | Full layout with `heatmap: true`         | 15 KB         | 1.91 KB     |
-| `pricetide-editor.js`  | When the visual editor opens             | 15 KB         | 7.96 KB     |
+| `pricetide-editor.js`  | When the visual editor opens             | 15 KB         | 8.17 KB     |
 
 Chunks never import the main file: they receive what they need from it when they load. `pnpm size` enforces the budgets and that rule.
 
@@ -55,23 +55,23 @@ Chunks never import the main file: they receive what they need from it when they
 - **medium_plus**: one 12 × 4 card (400 × 248 px).
 - **tablet**: the wall tablet column, one `medium_plus` and two `small` cards.
 
-Budgets: no long tasks, script time at most 2 % of the run, heap within ±2 MB, at least 55 fps while something animates (full mode), and no timers or frames while hidden.
+Budgets: no long tasks, main thread busy at most 25 % of the run in the full scene in full mode and 15 % in `medium_plus` and the tablet column in lite mode, script time at most 2 % of the run, heap within ±2 MB, at least 55 fps while something animates (full mode), and no timers or frames while hidden.
 
 Measured with Chrome on the development machine, CPU 4× slower:
 
-| Scene       | Mode   | Long tasks | Script % | Memory (MB) | fps  | Timers | Frames | Nodes |
-| ----------- | ------ | ---------- | -------- | ----------- | ---- | ------ | ------ | ----- |
-| full        | full   | 0          | 0.152    | 0.079       | 59.2 | 0      | 780    | 201   |
-| full        | lite   | 0          | 0.073    | 0.079       | –    | 1      | 0      | 180   |
-| full        | hidden | 0          | 0.003    | 0.037       | –    | 0      | 0      | 180   |
-| medium_plus | full   | 0          | 0.004    | 0.034       | 60   | 1      | 0      | 66    |
-| medium_plus | lite   | 0          | 0.002    | 0.033       | –    | 0      | 0      | 70    |
-| medium_plus | hidden | 0          | 0.002    | 0.033       | –    | 0      | 0      | 70    |
-| tablet      | full   | 0          | 0.003    | 0.033       | 60   | 0      | 0      | 54    |
-| tablet      | lite   | 0          | 0.01     | 0.047       | –    | 1      | 0      | 55    |
-| tablet      | hidden | 0          | 0.005    | 0.033       | –    | 0      | 0      | 55    |
+| Scene       | Mode   | Main thread % | Script % | Style/layout % | Paint and rest % | Long tasks | Memory (MB) | fps | Timers | Frames | Nodes |
+| ----------- | ------ | ------------- | -------- | -------------- | ---------------- | ---------- | ----------- | --- | ------ | ------ | ----- |
+| full        | full   | 2.06          | 0.122    | 0.466          | 1.469            | 0          | 0.091       | 60  | 1      | 785    | 201   |
+| full        | lite   | 0.28          | 0.036    | 0.073          | 0.17             | 0          | 0.079       | –   | 0      | 0      | 180   |
+| full        | hidden | 0.05          | 0.003    | 0              | 0.048            | 0          | 0.037       | –   | 0      | 0      | 180   |
+| medium_plus | full   | 0.05          | 0.006    | 0.002          | 0.046            | 0          | 0.034       | 60  | 1      | 0      | 66    |
+| medium_plus | lite   | 0.05          | 0.003    | 0              | 0.043            | 0          | 0.033       | –   | 0      | 0      | 70    |
+| medium_plus | hidden | 0.04          | 0.003    | 0              | 0.042            | 0          | 0.033       | –   | 0      | 0      | 70    |
+| tablet      | full   | 0.05          | 0.003    | 0              | 0.045            | 0          | 0.033       | 60  | 0      | 0      | 54    |
+| tablet      | lite   | 0.05          | 0.007    | 0              | 0.041            | 0          | 0.047       | –   | 1      | 0      | 55    |
+| tablet      | hidden | 0.05          | 0.003    | 0              | 0.045            | 0          | 0.033       | –   | 0      | 0      | 55    |
 
-"Timers" is the number of timers the page set during the run and "Frames" the animation frames it requested (in the full scene and full mode they come from the animated counters of the live cost, which run for a fraction of a second after each update and then stop). "Nodes" is the number of elements in the shadow DOM of the cards of the scene.
+"Main thread" is the time the main thread was busy during the run, as a share of the run, and the next three columns break it down: script, style recalculation and layout, and the remainder, which is painting, compositing and the browser's own housekeeping (the browser does not report painting separately in these counters). "Timers" is the number of timers the page set during the run and "Frames" the animation frames it requested (in the full scene and full mode they come from the animated counters of the live cost, which run for a fraction of a second after each update and then stop). "Nodes" is the number of elements in the shadow DOM of the cards of the scene.
 
 ## Effects that were cut
 

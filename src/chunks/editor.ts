@@ -274,6 +274,7 @@ export default function create(api: Api): void {
         { name: 'use_solar', selector: BOOL },
         { name: 'energy_kwh', selector: number(0, 200, 0.1) },
         { name: 'schedule_entity', selector: entity('input_datetime') },
+        { name: 'schedule_action', selector: { object: {} } },
       ];
       const btn = (label: string, text: string, fn: () => void, off = false): unknown =>
         html`<button

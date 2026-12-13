@@ -4,6 +4,29 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.1.1]
+
+### Added
+
+- `schedule_action` per appliance: the Schedule button calls a service (for example `script.turn_on`) with `appliance`, `start`, `end` and `avg_price`. Unlike the event, it works for users who are not administrators.
+- Main-thread breakdown in the performance test (script, style and layout, paint and the rest) with limits that fail the build: 25 % in the full layout in full mode and 15 % in `medium_plus` and the tablet column in lite mode.
+
+### Changed
+
+- Fixed tariff comparison: the year is requested by month and the current month by day instead of a year of hourly statistics. The figure is now an estimate based on daily and monthly mean prices; see "Fixed tariff" in the configuration.
+- The hourly statistics request only covers the last 8 days (7-day trend and heat map).
+- README images are PNG files.
+
+### Fixed
+
+- Wall tablet example: the three cards go directly in a section, not inside `type: grid`, where `grid_options` is ignored.
+
+### When updating
+
+- Nothing to change in existing configurations.
+- If the Schedule button did nothing on a wall tablet, the tablet user is probably not an administrator: add a `schedule_action` or a `schedule_entity` to the appliance instead of relying on `schedule_event`.
+- The "vs fixed tariff" figures can differ from 0.1.0 because of the new calculation.
+
 ## [0.1.0]
 
 First version.

@@ -2,6 +2,8 @@
 // demo page, whose mock hass updates at 1 Hz, and checks for each scenario:
 //   - no long task (> 50 ms) after load
 //   - script time <= 2 % of the run
+//   - main thread busy time (script, style/layout, paint and the rest):
+//     <= 25 % in full/full, <= 15 % in medium_plus and tablet in lite mode
 //   - stable memory (+/- 2 MB after a forced GC)
 //   - >= 55 fps while the card animates (full mode only)
 //   - no timers and no animation frames while the card is hidden
@@ -13,6 +15,8 @@ import { SCENES } from './perf-scenes.mjs';
 
 const SECONDS = +(process.env.PERF_SECONDS || 30);
 const LIMIT = { longTasks: 0, scriptPct: 2, memoryMb: 2, fps: 55 };
+// Main thread busy time (script + style/layout + paint and the rest), % of the run.
+const MAIN_LIMIT = { 'full/full': 25, 'medium_plus/lite': 15, 'tablet/lite': 15 };
 
 const server = await serve();
 const base = `http://127.0.0.1:${server.address().port}/demo/`;
@@ -102,7 +106,13 @@ for (const scene of SCENES.filter((s) => !only || s.name === only)) {
       await cdp.send('HeapProfiler.collectGarbage');
       const { metrics } = await cdp.send('Performance.getMetrics');
       const get = (name) => metrics.find((m) => m.name === name).value;
-      return { script: get('ScriptDuration'), heap: get('JSHeapUsedSize'), at: get('Timestamp') };
+      return {
+        script: get('ScriptDuration'),
+        layout: get('LayoutDuration') + get('RecalcStyleDuration'),
+        task: get('TaskDuration'),
+        heap: get('JSHeapUsedSize'),
+        at: get('Timestamp'),
+      };
     };
     log('settled');
     const before = await metrics();
@@ -127,9 +137,14 @@ for (const scene of SCENES.filter((s) => !only || s.name === only)) {
     log('fps', fps);
     await page.close();
 
+    const pct = (k) => ((after[k] - before[k]) / (after.at - before.at)) * 100;
     const row = {
       scene: scene.name,
       mode,
+      mainPct: +pct('task').toFixed(2),
+      layoutPct: +pct('layout').toFixed(3),
+      // Painting, compositing and the rest of the main-thread work.
+      paintPct: +Math.max(0, pct('task') - pct('script') - pct('layout')).toFixed(3),
       longTasks: stats.longTasks,
       scriptPct: +(((after.script - before.script) / (after.at - before.at)) * 100).toFixed(3),
       memoryMb: +((after.heap - before.heap) / 1048576).toFixed(3),
@@ -142,6 +157,8 @@ for (const scene of SCENES.filter((s) => !only || s.name === only)) {
     const problems = [...errors];
     if (row.longTasks > LIMIT.longTasks) problems.push('long tasks');
     if (row.scriptPct > LIMIT.scriptPct) problems.push('script time');
+    const mainLimit = MAIN_LIMIT[scene.name + '/' + mode];
+    if (mainLimit && row.mainPct > mainLimit) problems.push(`main thread over ${mainLimit} %`);
     if (Math.abs(row.memoryMb) > LIMIT.memoryMb) problems.push('memory');
     if (fps !== null && fps < LIMIT.fps) problems.push('fps');
     if (mode === 'hidden' && (row.timers || row.pending || row.frames))
@@ -153,7 +170,7 @@ for (const scene of SCENES.filter((s) => !only || s.name === only)) {
     if (problems.length) failed = true;
     rows.push(row);
     console.log(
-      `${row.ok ? 'ok  ' : 'FAIL'} ${scene.name.padEnd(12)} ${mode.padEnd(6)} long ${row.longTasks}  script ${row.scriptPct}%  mem ${row.memoryMb} MB  fps ${row.fps ?? '-'}  timers ${row.timers}  frames ${row.frames}  nodes ${row.nodes}${problems.length ? '  <- ' + problems.join(', ') : ''}`,
+      `${row.ok ? 'ok  ' : 'FAIL'} ${scene.name.padEnd(12)} ${mode.padEnd(6)} long ${row.longTasks}  main ${row.mainPct}% (script ${row.scriptPct}%, style/layout ${row.layoutPct}%, paint+rest ${row.paintPct}%)  mem ${row.memoryMb} MB  fps ${row.fps ?? '-'}  timers ${row.timers}  frames ${row.frames}  nodes ${row.nodes}${problems.length ? '  <- ' + problems.join(', ') : ''}`,
     );
   }
 }
@@ -164,11 +181,11 @@ server.close();
 mkdirSync('.perf', { recursive: true });
 writeFileSync('.perf/results.json', JSON.stringify({ seconds: SECONDS, rows }, null, 2));
 const table =
-  `| Scene | Mode | Long tasks | Script % | Memory (MB) | fps | Timers | Frames | Nodes |\n|---|---|---|---|---|---|---|---|---|\n` +
+  `| Scene | Mode | Main thread % | Script % | Style/layout % | Paint and rest % | Long tasks | Memory (MB) | fps | Timers | Frames | Nodes |\n|---|---|---|---|---|---|---|---|---|---|---|---|\n` +
   rows
     .map(
       (r) =>
-        `| ${r.scene} | ${r.mode} | ${r.longTasks} | ${r.scriptPct} | ${r.memoryMb} | ${r.fps ?? '–'} | ${r.timers} | ${r.frames} | ${r.nodes} |`,
+        `| ${r.scene} | ${r.mode} | ${r.mainPct} | ${r.scriptPct} | ${r.layoutPct} | ${r.paintPct} | ${r.longTasks} | ${r.memoryMb} | ${r.fps ?? '–'} | ${r.timers} | ${r.frames} | ${r.nodes} |`,
     )
     .join('\n');
 writeFileSync('.perf/results.md', table + '\n');

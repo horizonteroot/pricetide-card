@@ -38,7 +38,12 @@ export interface HomeAssistant {
   user?: { is_admin?: boolean };
   callWS?: <T>(msg: Record<string, any>) => Promise<T>;
   callApi?: <T>(method: string, path: string, data?: Record<string, any>) => Promise<T>;
-  callService?: (domain: string, service: string, data?: Record<string, any>) => Promise<any>;
+  callService?: (
+    domain: string,
+    service: string,
+    data?: Record<string, any>,
+    target?: Record<string, any>,
+  ) => Promise<any>;
 }
 
 export type AdapterName = 'pvpc' | 'nordpool' | 'entsoe' | 'epex_spot' | 'tibber' | 'generic';
@@ -65,6 +70,15 @@ export interface Appliance {
   energy_kwh?: number;
   /** input_datetime filled by the Schedule button. */
   schedule_entity?: string;
+  /** Service called by the Schedule button with the window as data. */
+  schedule_action?: string | ScheduleAction;
+}
+
+export interface ScheduleAction {
+  /** Service as domain.service, for example script.turn_on. */
+  action: string;
+  target?: Record<string, any>;
+  data?: Record<string, any>;
 }
 
 export interface FixedTariff {

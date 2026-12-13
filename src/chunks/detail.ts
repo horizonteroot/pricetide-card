@@ -110,22 +110,12 @@ export default function create(api: Api): Detail {
   function stats(c: Ctx): Promise<HourStat[]> {
     const day = c.m.days[0];
     const today = day ? day.start : dayStart(Date.now(), c.tz);
-    const d = wall(today, c.tz);
-    // The fixed tariff comparison needs the whole year; otherwise 8 days are enough.
-    const start =
-      c.cfg.fixed_tariff && c.cfg.energy_entity
-        ? dayStart(Date.UTC(d.getUTCFullYear(), 0, 1, 12), c.tz)
-        : today - 8 * 86400000;
+    const start = today - 8 * 86400000;
     const key = c.cfg.entity + start;
     if (key !== statsKey || !statsReq) {
       statsKey = key;
       statsRows = undefined;
-      statsReq = loadStats(
-        c.hass,
-        c.cfg.entity,
-        c.cfg.fixed_tariff ? c.cfg.energy_entity : undefined,
-        start,
-      );
+      statsReq = loadStats(c.hass, c.cfg.entity, undefined, start);
       statsReq.then(
         (rows) => {
           if (statsKey !== key) return;
@@ -136,6 +126,27 @@ export default function create(api: Api): Detail {
       );
     }
     return statsReq;
+  }
+
+  // Fixed tariff: daily rows for the current month, monthly rows for the year.
+  let fixedKey = '';
+  let fixedRows: [HourStat[], HourStat[]] | undefined;
+
+  function fixedStats(c: Ctx, month: number, year: number): void {
+    const key = c.cfg.entity + c.cfg.energy_entity + month;
+    if (key === fixedKey) return;
+    fixedKey = key;
+    fixedRows = undefined;
+    const get = (start: number, period: 'day' | 'month'): Promise<HourStat[]> =>
+      loadStats(c.hass, c.cfg.entity, c.cfg.energy_entity, start, period);
+    Promise.all([get(month, 'day'), get(year, 'month')]).then(
+      (rows) => {
+        if (fixedKey !== key) return;
+        fixedRows = rows;
+        if (last && last[1].host.isConnected) self.patch(last[0], last[1]);
+      },
+      () => (fixedKey = ''),
+    );
   }
 
   const signed = (c: Ctx, v: number, d: number): string =>
@@ -149,7 +160,7 @@ export default function create(api: Api): Detail {
     stats(c);
     const rows = statsRows;
     const day = m.days[0];
-    if (!rows || !day) return;
+    if (!day) return;
     const set = (node: HTMLElement | null, text: string): void => {
       if (node && node.textContent !== text) node.textContent = text;
     };
@@ -157,12 +168,19 @@ export default function create(api: Api): Detail {
     const raw = st ? parseFloat(st.state) : NaN;
     // Statistics are in the entity unit: scale them like the current price.
     const factor = raw && !isNaN(m.price) ? m.price / raw : 1;
-    if (s2 && cfg.fixed_tariff) {
+    if (s2 && cfg.fixed_tariff && cfg.energy_entity) {
+      const d = wall(day.start, c.tz);
+      const month = dayStart(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1, 12), c.tz);
+      fixedStats(c, month, dayStart(Date.UTC(d.getUTCFullYear(), 0, 1, 12), c.tz));
+    }
+    if (s2 && cfg.fixed_tariff && fixedRows) {
       const d = wall(day.start, c.tz);
       const month = dayStart(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1, 12), c.tz);
       const fixed = cfg.fixed_tariff.energy_price;
-      const mo = versusFixed(rows, fixed, factor, month, Infinity);
-      const yr = versusFixed(rows, fixed, factor, 0, Infinity);
+      // Half a day of slack absorbs a time zone that differs from the server's.
+      const mo = versusFixed(fixedRows[0], fixed, factor, month - 43200000, Infinity);
+      const past = versusFixed(fixedRows[1], fixed, factor, 0, month - 43200000);
+      const yr = isNaN(past) ? mo : isNaN(mo) ? past : past + mo;
       set(s2, isNaN(mo) ? '–' : signed(c, mo, 2) + ' ' + m.currency);
       set(
         el('s2b'),
@@ -170,7 +188,7 @@ export default function create(api: Api): Detail {
           (isNaN(yr) ? '' : ' · ' + T(c, 'this_year', { v: signed(c, yr, 2) + ' ' + m.currency })),
       );
     }
-    if (s3) {
+    if (s3 && rows) {
       const week = meanPrice(rows, day.start - 7 * 86400000, day.start) * factor;
       const pct = (a: number | undefined, b: number | undefined): string =>
         a === undefined || !b || isNaN(b) ? '' : signed(c, Math.round(((a - b) / b) * 100), 0);
@@ -386,7 +404,7 @@ export default function create(api: Api): Detail {
     const row = (i: number): unknown => {
       const a = cfg.appliances[i];
       const w = m.wins[i];
-      const can = w && (a.schedule_entity || cfg.schedule_event);
+      const can = w && (a.schedule_entity || a.schedule_action || cfg.schedule_event);
       return html`<div class="a">
         ${a.icon ? html`<ha-icon .icon=${a.icon}></ha-icon>` : nothing}
         <div>
@@ -549,6 +567,21 @@ export default function create(api: Api): Detail {
           entity_id: a.schedule_entity,
           datetime: local(w.start),
         });
+      // A service call works for every user; firing an event needs an administrator.
+      const sa =
+        typeof a.schedule_action === 'string' ? { action: a.schedule_action } : a.schedule_action;
+      const [domain, service] = String((sa && sa.action) || '').split('.');
+      if (sa && domain && service && c.hass.callService) {
+        const base = sa.data || {};
+        c.hass.callService(
+          domain,
+          service,
+          sa.action === 'script.turn_on'
+            ? { ...base, variables: { ...base.variables, ...data } }
+            : { ...base, ...data },
+          sa.target,
+        );
+      }
       if (c.cfg.schedule_event && c.hass.callApi)
         c.hass.callApi('POST', 'events/pricetide_window_selected', data).catch(() => undefined);
       host.dispatchEvent(

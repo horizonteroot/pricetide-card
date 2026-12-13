@@ -120,6 +120,8 @@ async function open(query, width, height) {
   return page;
 }
 
+const sizes = [];
+
 async function snapshot(name, query, width, height, after) {
   const page = await open(query, width, height);
   if (after) {
@@ -129,6 +131,7 @@ async function snapshot(name, query, width, height, after) {
   const shot = await page.evaluate(capture);
   await page.close();
   writeFileSync(`docs/images/${name}.svg`, wrap([shot]));
+  sizes.push([name, shot.width, shot.height]);
   console.log(`docs/images/${name}.svg ${shot.width}x${shot.height}`);
 }
 
@@ -150,16 +153,17 @@ await snapshot('tablet', 'scene=tablet', 480, 600);
     '@keyframes pt-b{0%,38%{opacity:0}46%,92%{opacity:1}100%{opacity:0}}' +
     '.f0{animation:pt-a 9s linear infinite}.f1{animation:pt-b 9s linear infinite}';
   writeFileSync('docs/images/arrival.svg', wrap([before, after], fade));
+  sizes.push(['arrival', before.width, before.height]);
   console.log('docs/images/arrival.svg');
 }
 
 // ------------------------------------------------------------- raster ----
-async function raster(svgPath, out, width, height, scale = 1) {
+async function raster(svgPath, out, width, height, scale = 1, wait = 300) {
   const page = await browser.newPage({ viewport: { width, height }, deviceScaleFactor: scale });
   await page.setContent(
     `<body style="margin:0;background:transparent"><img src="${origin}/${svgPath}" width="${width}" height="${height}" style="display:block"></body>`,
   );
-  await page.waitForTimeout(300);
+  await page.waitForTimeout(wait);
   await page.screenshot({ path: out, omitBackground: true, clip: { x: 0, y: 0, width, height } });
   await page.close();
   console.log(out);
@@ -167,12 +171,16 @@ async function raster(svgPath, out, width, height, scale = 1) {
 await raster('assets/icon.svg', 'assets/icon.png', 512, 512);
 await raster('assets/icon.svg', 'assets/icon-256.png', 256, 256);
 await raster('assets/banner.svg', 'assets/banner.png', 1280, 400);
-{
-  // PNG copy of the preview for places that do not render SVG.
-  const page = await open('scene=full&w=1200', 1280, 1200);
-  await (await page.$('#stage')).screenshot({ path: 'docs/images/preview.png' });
-  await page.close();
-}
-
+// PNG copies of the card images for the README: the SVG files embed HTML,
+// which not every viewer renders.
+for (const [name, width, height] of sizes)
+  await raster(
+    `docs/images/${name}.svg`,
+    `docs/images/${name}.png`,
+    width,
+    height,
+    2,
+    name === 'arrival' ? 5000 : 300,
+  );
 await browser.close();
 server.close();
