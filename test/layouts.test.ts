@@ -6,7 +6,7 @@ import { activity } from '../src/ticker';
 import createDetail from '../src/chunks/detail';
 import createEditor from '../src/chunks/editor';
 import createHeatmap from '../src/chunks/heatmap';
-import { D0, H, hass, pvpc, TODAY, TOMORROW } from './helpers';
+import { D0, H, hass, pvpc, quarterList, TODAY, TOMORROW } from './helpers';
 import { benchConfig, benchExtras } from '../bench/scenario';
 
 const NOW = D0 + 17 * H + 32 * 60000;
@@ -65,6 +65,175 @@ beforeEach(() => {
 afterEach(() => {
   document.body.innerHTML = '';
   vi.useRealTimers();
+});
+
+const full = {
+  ...benchConfig,
+  entity: 'sensor.pvpc',
+  adapter: 'pvpc',
+  injection_adapter: 'pvpc',
+  entity_injection: 'sensor.injection_price',
+  layout: 'full',
+};
+
+describe("without tomorrow's prices", () => {
+  const today = (): ReturnType<typeof hass> => {
+    const s = states();
+    return hass({ ...s, 'sensor.pvpc': pvpc(TODAY) });
+  };
+  const shape = (el: Element): string => [...el.children].map((c) => c.tagName).join();
+  const count = (card: PriceTideCard, needle: string): number =>
+    text(card, 'ha-card').split(needle).length - 1;
+
+  const sizes: [string, number, number, string][] = [
+    ['full', 1200, 800, 'in ~2 h 58 min'],
+    ['large', 400, 440, 'in ~2 h 58 min'],
+    ['medium_plus', 400, 248, '~2 h 58 min'],
+    ['medium', 400, 120, '~2 h 58 min'],
+  ];
+  for (const [layout, w, h, wait] of sizes)
+    it(`${layout}: waiting cells in the grid, the countdown once, same block when tomorrow arrives`, async () => {
+      const card = await mount({ layout }, [w, h], today());
+      const cells = [...root(card).querySelectorAll('.ex > *')];
+      expect(cells).toHaveLength(4);
+      expect(cells.map((c) => c.className.includes('wt'))).toEqual([false, false, true, true]);
+      expect(text(card, '#tw')).toBe(wait);
+      expect(text(card, '#tp')).toBe(
+        layout === 'full' || layout === 'large' ? 'around 20:30' : '~20:30',
+      );
+      // The header no longer repeats the countdown: it tells the next low of today.
+      if (layout !== 'medium') {
+        expect(text(card, '#sl')).toBe(
+          layout === 'medium_plus' ? 'Low at 23:00' : 'Cheapest left today at 23:00',
+        );
+        expect(text(card, '#tb')).toBe(
+          layout === 'medium_plus' ? 'Tomorrow in ~2 h 58 min' : "Tomorrow's prices in ~2 h 58 min",
+        );
+      }
+      expect(count(card, '2 h 58 min')).toBe(layout === 'medium' ? 1 : 2);
+      expect(count(card, 'Tomorrow in ~') + count(card, "Tomorrow's prices in ~")).toBe(
+        layout === 'medium' ? 0 : 1,
+      );
+      // Same grid and same lines per cell before and after: no layout jump.
+      const before = cells.map(shape);
+      card.hass = hass(states());
+      await settle(card);
+      vi.advanceTimersByTime(11000);
+      await settle(card);
+      const after = [...root(card).querySelectorAll('.ex > *')];
+      expect(after.map(shape)).toEqual(before);
+      expect(after.every((c) => c.classList.contains('x'))).toBe(true);
+      expect(root(card).querySelector('.wt')).toBeNull();
+      expect(root(card).getElementById('tb')).toBeNull();
+    });
+
+  it('quarter-hour data: the waiting cells keep the line of the full-hour extreme', async () => {
+    const q = {
+      state: '0.1',
+      attributes: { unit_of_measurement: '€/kWh', prices: quarterList(D0) },
+    };
+    const card = await mount(
+      { layout: 'full', adapter: 'generic', entity: 'sensor.q', entity_injection: undefined },
+      [1200, 800],
+      hass({ 'sensor.q': q }),
+    );
+    const cells = [...root(card).querySelectorAll('.ex > *')];
+    expect(cells.map(shape)).toEqual(['I,B,SPAN,U', 'I,B,SPAN,U', 'I,B,SPAN,U', 'I,B,SPAN,U']);
+  });
+
+  it('chip and small keep their single line', async () => {
+    for (const layout of ['chip', 'small']) {
+      const card = await mount({ layout }, undefined, today());
+      expect(count(card, 'Tomorrow in ~2 h 58 min')).toBe(1);
+    }
+  });
+
+  it('past bars are drawn in grey with their height, not dimmed', async () => {
+    const card = await mount({ layout: 'full' }, [1200, 800], today());
+    expect(root(card).querySelector('.past')).toBeNull();
+    const use = root(card).querySelector('use.pg')!;
+    expect(use.getAttribute('href')).toBe('#d0');
+    expect(root(card).querySelector('#pc rect')!.getAttribute('width')).toBe('68');
+    expect(root(card).querySelector('#fc rect')!.getAttribute('x')).toBe('68');
+  });
+
+  it('appliances wait for tomorrow instead of saying there is no window', async () => {
+    const appliances = [
+      { name: 'EV charger', duration: 240, earliest: '22:00', latest: '08:00' },
+      { name: 'Oven', duration: 240 },
+      { name: 'Impossible', duration: 240, earliest: '10:00', latest: '11:00' },
+      { name: 'Dishwasher', duration: 60 },
+    ];
+    const card = await mount({ ...full, appliances }, [1200, 900], today());
+    const rows = (): string[] =>
+      [...root(card).querySelectorAll('.a > div:not(.am) > span')].map((e) =>
+        (e.textContent || '').trim(),
+      );
+    expect(rows()[0]).toBe("Waiting for tomorrow's prices (~20:30)");
+    expect(rows()[1]).toMatch(/^\d\d:\d\d–/);
+    expect(rows()[2]).toBe('No window');
+    expect(rows()[3]).toMatch(/^\d\d:\d\d–/);
+    // Late in the evening four hours no longer fit today: still waiting, not "No window".
+    vi.setSystemTime(D0 + 22.5 * H);
+    const late = await mount({ ...full, appliances }, [1200, 900], today());
+    const lateRows = [...root(late).querySelectorAll('.a > div:not(.am) > span')].map((e) =>
+      (e.textContent || '').trim(),
+    );
+    expect(lateRows[1]).toBe("Waiting for tomorrow's prices (~20:30)");
+    expect(lateRows[2]).toBe('No window');
+    vi.setSystemTime(NOW);
+    card.hass = hass(states());
+    await settle(card);
+    expect(rows()[0]).toMatch(/^02:00–06:00/);
+    expect(rows()[2]).toBe('No window');
+  });
+});
+
+describe('dial text sizes', () => {
+  const px = (card: PriceTideCard, sel: string, size: number): number[] =>
+    [...root(card).querySelectorAll(sel)].map(
+      (e) => (parseFloat((e as SVGElement).style.fontSize) * size) / 232,
+    );
+
+  it('large: hour labels >= 11 px, level >= 12 px and price >= 22 px at the reference size', async () => {
+    const card = await mount({ layout: 'large', default_view: 'dial' }, [400, 440]);
+    // Chart box of the large layout at 400 x 440.
+    for (const size of [196, 180, 232, 300]) {
+      (card as any)._onDial(size);
+      await settle(card);
+      const hours = px(card, '.dh', size);
+      expect(hours).toHaveLength(4);
+      for (const v of hours) expect(v).toBeGreaterThanOrEqual(10.99);
+      for (const v of px(card, '.dl', size)) expect(v).toBeGreaterThanOrEqual(11.99);
+      expect(px(card, '.dl', size)).toHaveLength(1);
+      expect(px(card, '.dp', size)[0]).toBeGreaterThanOrEqual(21.99);
+    }
+    expect(root(card).querySelector('.lg')).toBeNull();
+  });
+
+  it('labels that do not fit are hidden, not shrunk', async () => {
+    const card = await mount({ layout: 'large', default_view: 'dial' }, [400, 440]);
+    (card as any)._onDial(130);
+    await settle(card);
+    expect(root(card).querySelectorAll('.dh')).toHaveLength(0);
+    expect(root(card).querySelector('.dp')).not.toBeNull();
+    const mini = await mount({ layout: 'medium_plus', default_view: 'dial' }, [400, 248]);
+    (mini as any)._onDial(104);
+    await settle(mini);
+    expect(root(mini).querySelectorAll('.dh, .dl')).toHaveLength(0);
+    expect(root(mini).querySelector('.dp')).not.toBeNull();
+  });
+
+  it('the wait text follows the outer ring only when the dial is big enough', async () => {
+    const h = hass({ ...states(), 'sensor.pvpc': pvpc(TODAY) });
+    const card = await mount({ layout: 'full', default_view: 'dial' }, [1200, 800], h);
+    (card as any)._onDial(260);
+    await settle(card);
+    expect(text(card, '#tb')).toBe("Tomorrow's prices in ~2 h 58 min");
+    (card as any)._onDial(196);
+    await settle(card);
+    expect(root(card).getElementById('tb')).toBeNull();
+  });
 });
 
 describe('layouts at their reference size', () => {
@@ -261,15 +430,6 @@ describe('view selector', () => {
 });
 
 describe('full layout with every extra', () => {
-  const full = {
-    ...benchConfig,
-    entity: 'sensor.pvpc',
-    adapter: 'pvpc',
-    injection_adapter: 'pvpc',
-    entity_injection: 'sensor.injection_price',
-    layout: 'full',
-  };
-
   it('lists the best window of each appliance with countdown and saving', async () => {
     const card = await mount(full, [1200, 900]);
     const rows = [...root(card).querySelectorAll('.a')];

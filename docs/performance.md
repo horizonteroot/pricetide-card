@@ -31,9 +31,9 @@ PriceTide is meant to stay on screen all day on a wall tablet, so performance is
 
 | File                   | Loaded                                   | Budget (gzip) | Size (gzip) |
 | ---------------------- | ---------------------------------------- | ------------- | ----------- |
-| `pricetide-card.js`    | Always                                   | 20 KB         | 18.88 KB    |
-| `pricetide-detail.js`  | Full layout, or first touch on the chart | 15 KB         | 8.82 KB     |
-| `pricetide-heatmap.js` | Full layout with `heatmap: true`         | 15 KB         | 1.91 KB     |
+| `pricetide-card.js`    | Always                                   | 20 KB         | 19.74 KB    |
+| `pricetide-detail.js`  | Full layout, or first touch on the chart | 15 KB         | 8.94 KB     |
+| `pricetide-heatmap.js` | Full layout with `heatmap: true`         | 15 KB         | 1.96 KB     |
 | `pricetide-editor.js`  | When the visual editor opens             | 15 KB         | 8.17 KB     |
 
 Chunks never import the main file: they receive what they need from it when they load. `pnpm size` enforces the budgets and that rule.
@@ -61,15 +61,15 @@ Measured with Chrome on the development machine, CPU 4× slower:
 
 | Scene       | Mode   | Main thread % | Script % | Style/layout % | Paint and rest % | Long tasks | Memory (MB) | fps | Timers | Frames | Nodes |
 | ----------- | ------ | ------------- | -------- | -------------- | ---------------- | ---------- | ----------- | --- | ------ | ------ | ----- |
-| full        | full   | 2.06          | 0.122    | 0.466          | 1.469            | 0          | 0.091       | 60  | 1      | 785    | 201   |
-| full        | lite   | 0.28          | 0.036    | 0.073          | 0.17             | 0          | 0.079       | –   | 0      | 0      | 180   |
-| full        | hidden | 0.05          | 0.003    | 0              | 0.048            | 0          | 0.037       | –   | 0      | 0      | 180   |
-| medium_plus | full   | 0.05          | 0.006    | 0.002          | 0.046            | 0          | 0.034       | 60  | 1      | 0      | 66    |
-| medium_plus | lite   | 0.05          | 0.003    | 0              | 0.043            | 0          | 0.033       | –   | 0      | 0      | 70    |
-| medium_plus | hidden | 0.04          | 0.003    | 0              | 0.042            | 0          | 0.033       | –   | 0      | 0      | 70    |
-| tablet      | full   | 0.05          | 0.003    | 0              | 0.045            | 0          | 0.033       | 60  | 0      | 0      | 54    |
-| tablet      | lite   | 0.05          | 0.007    | 0              | 0.041            | 0          | 0.047       | –   | 1      | 0      | 55    |
-| tablet      | hidden | 0.05          | 0.003    | 0              | 0.045            | 0          | 0.033       | –   | 0      | 0      | 55    |
+| full        | full   | 2.81          | 0.165    | 0.666          | 1.975            | 0          | 0.086       | 60  | 1      | 778    | 206   |
+| full        | lite   | 0.3           | 0.037    | 0.088          | 0.173            | 0          | 0.075       | –   | 0      | 0      | 195   |
+| full        | hidden | 0.05          | 0.003    | 0              | 0.051            | 0          | 0.035       | –   | 0      | 0      | 195   |
+| medium_plus | full   | 0.07          | 0.004    | 0              | 0.062            | 0          | 0.036       | 60  | 1      | 0      | 66    |
+| medium_plus | lite   | 0.05          | 0.002    | 0              | 0.047            | 0          | 0.033       | –   | 0      | 0      | 75    |
+| medium_plus | hidden | 0.04          | 0.003    | 0              | 0.042            | 0          | 0.033       | –   | 0      | 0      | 75    |
+| tablet      | full   | 0.05          | 0.002    | 0              | 0.053            | 0          | 0.033       | 60  | 0      | 0      | 59    |
+| tablet      | lite   | 0.06          | 0.009    | 0              | 0.054            | 0          | 0.048       | –   | 1      | 0      | 68    |
+| tablet      | hidden | 0.05          | 0.002    | 0              | 0.049            | 0          | 0.033       | –   | 0      | 0      | 68    |
 
 "Main thread" is the time the main thread was busy during the run, as a share of the run, and the next three columns break it down: script, style recalculation and layout, and the remainder, which is painting, compositing and the browser's own housekeeping (the browser does not report painting separately in these counters). "Timers" is the number of timers the page set during the run and "Frames" the animation frames it requested (in the full scene and full mode they come from the animated counters of the live cost, which run for a fraction of a second after each update and then stop). "Nodes" is the number of elements in the shadow DOM of the cards of the scene.
 

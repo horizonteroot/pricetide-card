@@ -59,7 +59,21 @@ function runs(mask: Uint8Array | undefined | null, r: number): string {
   return d;
 }
 
-export function dialSvg(m: Model, price: string, level: string, mini: boolean): TemplateResult {
+/** Half width of the free space inside the inner ring at a distance `y` from the centre. */
+const chord = (y: number): number => Math.sqrt(Math.max(0, 43 * 43 - y * y));
+
+/**
+ * `u` is the scale of the dial in SVG units per pixel. The centre texts and
+ * the hour labels are sized so they never render below 22, 12 and 11 px; a
+ * label that does not fit at that size is left out instead of shrunk.
+ */
+export function dialSvg(
+  m: Model,
+  price: string,
+  level: string,
+  mini: boolean,
+  u = 1,
+): TemplateResult {
   const g = rings(m.s);
   const dots: TemplateResult[] = [];
   m.days.forEach((d, di) => {
@@ -87,21 +101,43 @@ export function dialSvg(m: Model, price: string, level: string, mini: boolean): 
   const sun = runs(m.sol[0] && m.sol[0].sun, 49.5);
   const ring = (di: number): TemplateResult[] =>
     g[di].map((d, l) => (d ? svg`<path class="r${di} s${l}" d=${d}/>` : svg``));
+  // Font sizes in SVG units.
+  const fp = mini ? 30 : r1(Math.max(22, Math.min(22 * u, 150 / price.length)));
+  let fl = mini || !level ? 0 : r1(Math.max(10, 12 * u));
+  const stack = (): number => 0.72 * fp + (fl ? 1.12 * fl : 0);
+  if (fl && level.length * 0.5 * fl > 2 * chord(stack() / 2)) fl = 0;
+  const top = C - stack() / 2;
+  const fh = mini ? 0 : r1(Math.max(10, 11 * u));
+  const text = (cls: string, x: number, y: number, size: number, value: string): TemplateResult =>
+    svg`<text class=${cls} x=${x} y=${r1(y)} style="font-size:${size}px">${value}</text>`;
   return svg`<svg class="dial ${mini ? 'mini' : ''}" viewBox="-6 -6 232 232" aria-hidden="true">
-    ${m.days[1] ? svg`` : svg`<circle class="r1 ghost" cx="110" cy="110" r=${RING[1]}/>`}
+    ${
+      m.days[1]
+        ? svg``
+        : svg`<circle class="r1 ghost" cx="110" cy="110" r=${RING[1]}/>${
+            mini || u > 1.05
+              ? svg``
+              : svg`<path id="gp" fill="none" d=${arc(0.02, 0.48, 82.5)}/><text class="dt"><textPath id="tb" href="#gp" startOffset="50%"></textPath></text>`
+          }`
+    }
     ${ring(0)}<g opacity=".8">${ring(1)}</g>
     ${sun ? svg`<path class="dsun" d=${sun}/>` : svg``}
     ${winArc ? svg`<path class="dwin" d=${winArc}/>` : svg``}
     ${dots}
     <path id="dsel" class="dsel"/>
-    <line id="nd" class="nd" x1="110" y1="78" x2="110" y2="12"/>
-    <text class="dp" x="110" y=${mini ? 119 : 113}>${price}</text>
+    <line id="nd" class="nd" x1="110" y1="60" x2="110" y2="12"/>
+    ${text('dp', C, top + 0.72 * fp, fp, price)}
+    ${fl ? text('dl', C, top + stack(), fl, level) : svg``}
     ${
-      mini
-        ? svg``
-        : svg`<text class="dl" x="110" y="128">${level}</text>
-        <text class="dh" x="110" y="9">00</text><text class="dh" x="214" y="113">06</text>
-        <text class="dh" x="110" y="218">12</text><text class="dh" x="6" y="113">18</text>`
+      // The labels sit in the 23-unit margin around the outer ring.
+      fh && fh <= 17
+        ? [
+            ['00', C, 5.5],
+            ['06', 214.5, C],
+            ['12', C, 214.5],
+            ['18', 5.5, C],
+          ].map(([h, x, y]) => text('dh', x as number, (y as number) + 0.36 * fh, fh, h as string))
+        : svg``
     }
   </svg>`;
 }

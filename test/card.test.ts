@@ -70,19 +70,25 @@ describe('card', () => {
 
   it('shows the countdown while tomorrow is missing, then fills the block', async () => {
     const card = await mount({ layout: 'full' }, hass({ 'sensor.pvpc': pvpc(TODAY) }));
-    expect(card.shadowRoot!.querySelectorAll('.x')).toHaveLength(2);
-    expect(text(card, '#tw')).toBe("Tomorrow's prices in ~2 h 58 min");
+    expect(card.shadowRoot!.querySelectorAll('.x')).toHaveLength(4);
+    expect(card.shadowRoot!.querySelectorAll('.x.wt')).toHaveLength(2);
+    expect(text(card, '#tw')).toBe('in ~2 h 58 min');
+    expect(text(card, '#tp')).toBe('around 20:30');
+    expect(text(card, '#tb')).toBe("Tomorrow's prices in ~2 h 58 min");
     card.hass = hass({ 'sensor.pvpc': pvpc(TODAY, TOMORROW) });
     await card.updateComplete;
     const cells = card.shadowRoot!.querySelectorAll('.x');
     expect(cells).toHaveLength(4);
     expect(cells[2].classList.contains('in')).toBe(true);
+    expect(card.shadowRoot!.querySelector('.wt')).toBeNull();
+    expect(card.shadowRoot!.getElementById('tb')).toBeNull();
   });
 
   it('says "waiting" after the publication time', async () => {
     vi.setSystemTime(D0 + 21 * H);
     const card = await mount({ layout: 'full' }, hass({ 'sensor.pvpc': pvpc(TODAY) }));
-    expect(text(card, '#tw')).toBe("Waiting for tomorrow's prices");
+    expect(text(card, '#tw')).toBe('Waiting');
+    expect(text(card, '#tb')).toBe("Waiting for tomorrow's prices");
   });
 
   it('copes with an unavailable or missing entity', async () => {

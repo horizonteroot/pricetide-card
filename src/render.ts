@@ -54,6 +54,8 @@ export interface Ctx {
   extra?: unknown;
   /** Text announcing tomorrow's prices, while it is on screen. */
   toast?: string;
+  /** Dial scale: SVG units per pixel. */
+  u: number;
 }
 
 /** Price in display units. */
@@ -98,6 +100,16 @@ function cell(c: Ctx, di: number, kind: 'min' | 'max', compact: boolean): Templa
   </button>`;
 }
 
+/** Placeholder with the size of a real cell while tomorrow is not published. */
+function waitCell(c: Ctx, kind: string, id: string, compact: boolean): TemplateResult {
+  const e = c.m.ext[0]!;
+  return html`<div class="x wt">
+    <i>${T(c, compact ? 'tomorrow_short' : 'tomorrow')} ${T(c, kind)}</i><b>–</b
+    ><span id=${id}></span>
+    ${!compact && c.cfg.extremes_resolution === 'both' && e.hmin ? html`<u>&nbsp;</u>` : nothing}
+  </div>`;
+}
+
 function extremesGrid(c: Ctx, compact = false): TemplateResult | typeof nothing {
   const { m } = c;
   if (!c.cfg.extremes || !m.ext[0]) return nothing;
@@ -106,7 +118,7 @@ function extremesGrid(c: Ctx, compact = false): TemplateResult | typeof nothing 
     ${
       m.ext[1]
         ? html`${cell(c, 1, 'min', compact)}${cell(c, 1, 'max', compact)}`
-        : html`<div class="wait" id=${compact ? 'ts' : 'tw'}></div>`
+        : html`${waitCell(c, 'min', 'tw', compact)}${waitCell(c, 'max', 'tp', compact)}`
     }
   </div>`;
 }
@@ -169,7 +181,7 @@ function chart(c: Ctx, compact: boolean): TemplateResult {
   if (c.view === 'dial')
     return html`<div class="cw dw ${fade}">
       <div class="ch" id="ch" tabindex="0" role="img" aria-label=${label}>
-        ${dialSvg(m, price(c, m.price), m.level === NO_LEVEL ? '' : T(c, 'level_' + m.level), compact)}
+        ${dialSvg(m, price(c, m.price), m.level === NO_LEVEL ? '' : T(c, 'level_' + m.level), compact, c.u)}
       </div>
       ${
         compact
@@ -185,6 +197,7 @@ function chart(c: Ctx, compact: boolean): TemplateResult {
   return html`<div class="cw ${fade}">
     <div class="ch" id="ch" tabindex="0" role="img" aria-label=${label}>
       ${barsSvg(m, c.g, c.cfg.tariff_periods !== 'none')}<i class="now" id="now"></i>
+      ${m.days[1] ? nothing : html`<span class="tm" id="tb" style="left:${((c.g.u0 / c.g.w) * 100).toFixed(2)}%"></span>`}
     </div>
     ${axis(c, compact || c.narrow || c.layout !== 'full')}
   </div>`;

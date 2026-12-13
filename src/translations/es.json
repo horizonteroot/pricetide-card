@@ -60,7 +60,15 @@
     "toast": "Mañana: mínimo {v} a las {t}",
     "toast_cheaper": "un {p} % más barato que hoy",
     "toast_pricier": "un {p} % más caro que hoy",
-    "toast_similar": "casi igual que hoy"
+    "toast_similar": "casi igual que hoy",
+    "low_left": "Lo más barato que queda hoy, a las {t}",
+    "low_left_s": "Mínimo a las {t}",
+    "wait_in": "en ~{d}",
+    "wait_in_s": "~{d}",
+    "wait_now": "Esperando",
+    "wait_now_s": "Pronto",
+    "wait_at": "hacia las {t}",
+    "wait_at_s": "~{t}"
   },
   "detail": {
     "best": "Mejores momentos",
@@ -95,7 +103,8 @@
     "vs_today": "{p} % frente a hoy",
     "vs_week": "{p} % frente a la media de 7 días",
     "heat_title": "Últimos 7 días",
-    "heat_avg": "Media"
+    "heat_avg": "Media",
+    "wait_tomorrow": "Esperando los precios de mañana (~{t})"
   },
   "editor": {
     "sec_source": "Fuente de datos",

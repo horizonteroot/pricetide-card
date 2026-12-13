@@ -60,7 +60,15 @@
     "toast": "Tomorrow: cheapest {v} at {t}",
     "toast_cheaper": "{p} % cheaper than today",
     "toast_pricier": "{p} % more expensive than today",
-    "toast_similar": "about the same as today"
+    "toast_similar": "about the same as today",
+    "low_left": "Cheapest left today at {t}",
+    "low_left_s": "Low at {t}",
+    "wait_in": "in ~{d}",
+    "wait_in_s": "~{d}",
+    "wait_now": "Waiting",
+    "wait_now_s": "Soon",
+    "wait_at": "around {t}",
+    "wait_at_s": "~{t}"
   },
   "detail": {
     "best": "Best times",
@@ -95,7 +103,8 @@
     "vs_today": "{p} % vs today",
     "vs_week": "{p} % vs 7-day average",
     "heat_title": "Last 7 days",
-    "heat_avg": "Average"
+    "heat_avg": "Average",
+    "wait_tomorrow": "Waiting for tomorrow's prices (~{t})"
   },
   "editor": {
     "sec_source": "Data source",

@@ -15,7 +15,7 @@ import { needle, selArc } from './views/dial';
 import { body, type Ctx, type Detail } from './render';
 import { styles } from './styles';
 
-export const VERSION = '0.1.2';
+export const VERSION = '0.1.3';
 
 const VIEW_KEY = 'pricetide-view';
 const chunks: Record<string, Promise<any>> = {};
@@ -70,6 +70,8 @@ export class PriceTideCard extends HTMLElement {
   private _refs: Record<string, HTMLElement | SVGElement | null> = {};
   private _ctx?: Ctx;
   private _toast?: string;
+  private _u = 1;
+  private _dial?: Element | null;
   private _toastTimer?: ReturnType<typeof setTimeout>;
   private _heat?: { render(c: Ctx, rows: unknown): unknown };
   private _week?: unknown;
@@ -185,8 +187,11 @@ export class PriceTideCard extends HTMLElement {
     if (typeof ResizeObserver === 'function') {
       // Layout is only ever read here.
       this._ro = new ResizeObserver((entries) => {
-        const r = entries[entries.length - 1].contentRect;
-        this._onResize(r.width, r.height);
+        for (const e of entries) {
+          const r = e.contentRect;
+          if (e.target === this) this._onResize(r.width, r.height);
+          else this._onDial(Math.min(r.width, r.height));
+        }
       });
       this._ro.observe(this);
     }
@@ -198,11 +203,20 @@ export class PriceTideCard extends HTMLElement {
     document.removeEventListener('visibilitychange', this._onVisibility);
     if (this._io) this._io.disconnect();
     if (this._ro) this._ro.disconnect();
-    this._io = this._ro = undefined;
+    this._io = this._ro = this._dial = undefined;
     clearTimeout(this._toastTimer);
     this._toast = this._toastTimer = undefined;
     this._sleep();
     unwatch(this._onPerf);
+  }
+
+  /** Scale of the dial, in steps so that a pixel of resizing does not rebuild it. */
+  private _onDial(size: number): void {
+    const u = size ? Math.round(4640 / size) / 20 : 1;
+    if (u !== this._u) {
+      this._u = u;
+      this.requestUpdate();
+    }
   }
 
   private _onResize(w: number, h: number): void {
@@ -466,6 +480,7 @@ export class PriceTideCard extends HTMLElement {
       detail: this._detail,
       hist: this._hist,
       toast: this._toast,
+      u: this._u,
       pick: (r) => {
         this._sel = r;
         this._patch(true);
@@ -508,8 +523,15 @@ export class PriceTideCard extends HTMLElement {
   private _updated(): void {
     const root = this.shadowRoot!;
     const refs: Record<string, HTMLElement | SVGElement | null> = {};
-    for (const id of ['hl', 'sl', 'tw', 'ts', 'now', 'sel', 'nd', 'dsel'])
+    for (const id of ['hl', 'sl', 'tw', 'tp', 'ts', 'tb', 'now', 'sel', 'nd', 'dsel', 'ch'])
       refs[id] = root.getElementById(id);
+    // The dial is sized from its own box, read by the resize observer.
+    const ch = this._view === 'dial' ? refs.ch : null;
+    if (ch !== this._dial && this._ro) {
+      if (this._dial) this._ro.unobserve(this._dial);
+      if (ch) this._ro.observe(ch);
+    }
+    this._dial = ch;
     this._refs = refs;
     this._arrived = this._switched = false;
     this._patch();
@@ -540,9 +562,19 @@ export class PriceTideCard extends HTMLElement {
     const dead = !st || st.state === 'unavailable';
     const short = c.layout === 'medium_plus';
     text('hl', dead ? say(c.lang, { k: 'unavailable' }) : say(c.lang, m.head, c.tz, short));
-    text('sl', say(c.lang, m.sub, c.tz, short));
-    text('tw', say(c.lang, m.sub, c.tz));
+    // Tomorrow's countdown shows once, in the extremes; the header says something else.
+    const compact = short || c.layout === 'medium';
+    text(
+      'sl',
+      m.days[1] ? say(c.lang, m.sub, c.tz, short) : m.low ? say(c.lang, m.low, c.tz, short) : '',
+    );
+    text(
+      'tw',
+      say(c.lang, m.sub.d ? { k: 'wait_in', d: m.sub.d } : { k: 'wait_now' }, c.tz, compact),
+    );
+    text('tp', t(c.lang, 'wait_at' + (compact ? '_s' : ''), { t: c.cfg.publish_time }));
     text('ts', say(c.lang, m.sub, c.tz, true));
+    text('tb', say(c.lang, m.sub, c.tz, short));
     const now = r.now as HTMLElement | null;
     if (now) {
       const x = m.days[0] ? (xOf(m.s, c.g, m.now) / c.g.w) * 100 : -1;

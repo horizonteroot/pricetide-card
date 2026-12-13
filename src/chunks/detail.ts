@@ -3,10 +3,11 @@
 // primitives from the card so it never imports the core file.
 
 import type { Ctx, Detail } from '../render';
+import type { Appliance } from '../types';
 import { detail as en } from '../translations/en.json';
 import { detail as es } from '../translations/es.json';
 import { duration, fill, num, range } from '../format';
-import { dayStart, MIN, wall } from '../time';
+import { dayStart, MIN, parseHm, wall } from '../time';
 import { period, VALLEY } from '../tariff';
 import { slotAt } from '../timeline';
 import { NO_LEVEL } from '../compute';
@@ -408,6 +409,20 @@ export default function create(api: Api): Detail {
   function appliances(c: Ctx): unknown {
     const { cfg, m } = c;
     if (!cfg.appliances.length) return nothing;
+    // Without tomorrow's prices a missing window only means "not yet", unless
+    // the run can never fit between its own limits.
+    const waiting = (a: Appliance): boolean => {
+      const from = parseHm(a.earliest);
+      const to = parseHm(a.latest);
+      return (
+        !m.days[1] &&
+        !(
+          from !== undefined &&
+          to !== undefined &&
+          ((to - from + 1440) % 1440 || 1440) < a.duration
+        )
+      );
+    };
     const row = (i: number): unknown => {
       const a = cfg.appliances[i];
       const w = m.wins[i];
@@ -420,7 +435,9 @@ export default function create(api: Api): Detail {
             >${
               w
                 ? `${range(w.parts[0][0], w.parts[0][1], c.tz)}${w.parts.length > 1 ? ' +' + (w.parts.length - 1) : ''} · ${px(c, w.avg)}`
-                : T(c, 'no_window')
+                : waiting(a)
+                  ? T(c, 'wait_tomorrow', { t: cfg.publish_time })
+                  : T(c, 'no_window')
             }</span
           >
         </div>

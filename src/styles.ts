@@ -23,6 +23,7 @@ export const styles = `
     --sun: #fbbf24;
     --win: #38bdf8;
     --inj: #c4b5fd;
+    --pg: #4b5468;
     --fg: var(--primary-text-color, #f2f4f7);
     --fg2: var(--secondary-text-color, #a0a8b5);
     --bd: var(--divider-color, rgba(255, 255, 255, 0.08));
@@ -35,6 +36,7 @@ export const styles = `
     --x3: #9a3412;
     --x4: #b42318;
     --inj: #7c3aed;
+    --pg: #c5cad3;
     --win: #0369a1;
   }
   ha-card {
@@ -207,15 +209,31 @@ export const styles = `
     font-size: 12px;
     white-space: nowrap;
   }
-  .wait {
-    grid-column: span 2;
+  .x.wt {
+    border: 1px dashed var(--fg2);
+    background: none;
+    color: var(--fg2);
+  }
+  .wt b {
+    color: var(--fg2);
+  }
+  .tm {
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 12%;
     display: flex;
     align-items: center;
-    padding: 8px 10px;
-    border: 1px dashed var(--bd);
-    border-radius: 10px;
+    justify-content: center;
+    padding: 0 8px;
     font-size: 12px;
     color: var(--fg2);
+    text-align: center;
+  }
+  .dt {
+    fill: var(--fg2);
+    font-size: 9.5px;
+    text-anchor: middle;
   }
   .sur {
     font-size: 12px;
@@ -327,9 +345,12 @@ export const styles = `
   .b4 {
     fill: var(--l4);
   }
-  .past {
-    fill: var(--bg);
-    opacity: 0.55;
+  .pg {
+    --l0: var(--pg);
+    --l1: var(--pg);
+    --l2: var(--pg);
+    --l3: var(--pg);
+    --l4: var(--pg);
   }
   .inj,
   .sep {
@@ -566,8 +587,7 @@ export const styles = `
     flex: 1 1 0;
     min-height: 30px;
   }
-  .medium_plus .wait {
-    padding: 4px 8px;
+  .medium_plus .tm {
     font-size: 11px;
   }
   .large .ex,
@@ -728,6 +748,14 @@ export const styles = `
     fill: var(--fg2);
     font-size: 10px;
     font-weight: 400;
+  }
+  /* The dial of the large layout grows under the title row: its corners are empty. */
+  .large .dw {
+    margin-top: -46px;
+  }
+  .large .ct {
+    position: relative;
+    z-index: 1;
   }
   .medium_plus .dw {
     flex-direction: row;

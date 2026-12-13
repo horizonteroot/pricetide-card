@@ -9,6 +9,7 @@ import { anomalies, type DayExtremes, type Extreme, extremes, levels, NO_LEVEL }
 import { headline, type PhraseInput, type Text, tomorrowText } from './phrase';
 import type { Solar } from './solar';
 import type { Win } from './windows';
+import { MIN } from './time';
 
 /**
  * Calculations that live in the lazy detail chunk (solar and appliance
@@ -61,6 +62,8 @@ export interface Model extends Static {
   wins: (Win | undefined)[];
   head: Text;
   sub: Text;
+  /** Cheapest slot left today, when it is not the current one. */
+  low?: Text;
 }
 
 export type History = Record<string, [number, number][]>;
@@ -152,6 +155,14 @@ export function buildStatic(
 }
 
 /** Attach the time-dependent part. Returns `prev` when nothing visible changed slot-wise. */
+/** The cheapest slot of today after the current one. */
+function lowLeft(day: Day | null, idx: number): Text | undefined {
+  if (!day || idx < 0) return;
+  let best = idx;
+  for (let i = idx + 1; i < day.v.length; i++) if (day.v[i] < day.v[best]) best = i;
+  return best > idx ? { k: 'low_left', t: day.start + best * day.res * MIN } : undefined;
+}
+
 export function buildModel(
   s: Static,
   cfg: CardConfig,
@@ -201,5 +212,6 @@ export function buildModel(
     ext,
     head,
     sub,
+    low: lowLeft(today, idx),
   };
 }

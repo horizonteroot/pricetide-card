@@ -4,6 +4,26 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.1.3]
+
+Adjustments after the first test on a real installation.
+
+### Changed
+
+- While tomorrow's prices are not published, the extremes block shows two dashed "Tomorrow min" and "Tomorrow max" cells in the same grid as today's, with the countdown and the expected time inside. The block has the same size before and after the prices arrive.
+- The countdown to tomorrow's prices is shown once. The line under the headline now tells the cheapest time left today instead of repeating it.
+- The empty half of the bar chart shows "Tomorrow's prices in ~X h" (or "Waiting for tomorrow's prices") in the secondary colour; the dial shows it along the outer ring when it is large enough.
+- Past hours are drawn in a neutral grey of the theme, with their height, instead of being dimmed.
+- Dial: in the large layout it uses the whole height of the chart area, and its texts never render below 22 px (price), 12 px (level) and 11 px (hour labels). A label that does not fit at that size is hidden instead of shrunk.
+
+### Fixed
+
+- Appliances whose window needs tomorrow's prices said "No window" before the prices were published. They now say "Waiting for tomorrow's prices" with the expected time; "No window" is kept for a run that can never fit between its limits.
+
+### When updating
+
+- Nothing to configure.
+
 ## [0.1.2]
 
 ### Changed
