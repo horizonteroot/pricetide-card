@@ -7,6 +7,7 @@ const entries = [
   ['src/pricetide-card.ts', 'pricetide-card.js'],
   ['src/chunks/detail.ts', 'pricetide-detail.js'],
   ['src/chunks/heatmap.ts', 'pricetide-heatmap.js'],
+  ['src/chunks/dial.ts', 'pricetide-dial.js'],
   ['src/chunks/editor.ts', 'pricetide-editor.js'],
 ];
 

@@ -31,8 +31,9 @@ PriceTide is meant to stay on screen all day on a wall tablet, so performance is
 
 | File                   | Loaded                                   | Budget (gzip) | Size (gzip) |
 | ---------------------- | ---------------------------------------- | ------------- | ----------- |
-| `pricetide-card.js`    | Always                                   | 20 KB         | 19.74 KB    |
+| `pricetide-card.js`    | Always                                   | 20 KB         | 18.89 KB    |
 | `pricetide-detail.js`  | Full layout, or first touch on the chart | 15 KB         | 8.94 KB     |
+| `pricetide-dial.js`    | Dial view shown or "Dial" pressed        | 15 KB         | 1.82 KB     |
 | `pricetide-heatmap.js` | Full layout with `heatmap: true`         | 15 KB         | 1.96 KB     |
 | `pricetide-editor.js`  | When the visual editor opens             | 15 KB         | 8.17 KB     |
 

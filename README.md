@@ -25,7 +25,7 @@ PVPC first, multi-provider, extremely light.
 - **Moments that matter.** A notice when tomorrow's prices arrive, price spikes and unusually cheap slots.
 - **Six layouts.** From a one-row chip to a full desktop panel, picked automatically from the size of the card.
 - **Multi-provider.** PVPC, Nord Pool, ENTSO-e, EPEX Spot, Tibber and a generic adapter. Hourly or quarter-hourly, 23- and 25-hour days.
-- **Light.** One file under 20 KB (gzip) for the card. Appliances, the heat map and the editor are separate files loaded only when used. No continuous animation, no timers while hidden. See [Performance](#performance).
+- **Light.** One file under 20 KB (gzip) for the card. Appliances, the dial, the heat map and the editor are separate files loaded only when used. No continuous animation, no timers while hidden. See [Performance](#performance).
 - **Visual editor** for every option, with an importer for pvpc-hourly-pricing-card.
 
 | Dial                               | Tomorrow's prices arriving                                       |
@@ -314,6 +314,7 @@ pnpm build      # dist/
 pnpm test       # unit tests
 pnpm bench      # calculation benchmark
 pnpm perf       # Chromium performance test, CPU 4x slower
+pnpm layout     # browser test: no text overlaps or leaves its box
 pnpm size       # size budgets
 pnpm demo       # demo page with mock data
 pnpm assets     # regenerate the icon, the banner and docs/images

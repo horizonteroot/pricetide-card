@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PriceTideCard } from '../src/pricetide-card';
 import createDetail from '../src/chunks/detail';
+import createDial from '../src/chunks/dial';
 import createHeatmap, { heat } from '../src/chunks/heatmap';
 import {
   type FixedData,
@@ -16,7 +17,11 @@ import { D0, H, hass, pvpc, TODAY, TOMORROW, TZ } from './helpers';
 import { benchConfig, benchExtras } from '../bench/scenario';
 
 const NOW = D0 + 17 * H + 32 * 60000;
-const SOURCES: Record<string, any> = { detail: createDetail, heatmap: createHeatmap };
+const SOURCES: Record<string, any> = {
+  detail: createDetail,
+  heatmap: createHeatmap,
+  dial: createDial,
+};
 PriceTideCard.load = async (name: string) => ({ default: SOURCES[name] });
 
 /** Hourly statistics for the 40 days before D0 + 18 h. */

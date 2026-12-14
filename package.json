@@ -1,6 +1,6 @@
 {
   "name": "pricetide-card",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "description": "Home Assistant electricity price card: 48-hour timeline and dial, cheapest and most expensive times, best-time windows",
   "license": "MIT",
   "private": true,
@@ -16,6 +16,7 @@
     "test": "vitest run",
     "bench": "vitest run --config vitest.bench.config.ts --disable-console-intercept",
     "perf": "node scripts/perf.mjs",
+    "layout": "node scripts/layout.mjs",
     "size": "node scripts/size.mjs",
     "assets": "node scripts/assets.mjs",
     "demo": "node scripts/serve.mjs"

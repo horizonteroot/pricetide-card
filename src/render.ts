@@ -10,7 +10,6 @@ import { slotAt } from './timeline';
 import { t } from './i18n';
 import { num, range } from './format';
 import { type BarsGeom, barsSvg } from './views/bars';
-import { dialSvg } from './views/dial';
 
 /** Interface of the lazily loaded detail chunk. */
 export interface Detail extends Extras {
@@ -25,6 +24,16 @@ export interface Detail extends Extras {
   inspect(c: Ctx, ev: Event, root: ShadowRoot): void;
   /** Hourly price statistics of at least the last 8 days (cached). */
   hours(c: Ctx): Promise<{ t: number; p?: number }[]>;
+}
+
+/** Interface of the lazily loaded dial chunk. */
+export interface Dial {
+  css: string;
+  svg(m: Model, price: string, level: string, mini: boolean, u: number): unknown;
+  /** Arc path for a highlighted time range (both rings). */
+  selArc(m: Model, start: number, end: number): string;
+  /** Needle rotation in degrees for the current time. */
+  needle(m: Model): number;
 }
 
 export interface Ctx {
@@ -46,6 +55,10 @@ export interface Ctx {
   switched: boolean;
   g: BarsGeom;
   detail?: Detail;
+  /** Dial chunk, once loaded. Until then the dial view is an empty box of its size. */
+  dial?: Dial;
+  /** Large layout without room for the legend and with tighter extremes. */
+  low: boolean;
   /** Highlight a time range on the chart (none clears it). */
   pick?: (range?: [number, number]) => void;
   /** History loaded by the card: entity id -> [timestamp, value]. */
@@ -78,7 +91,14 @@ function bubble(c: Ctx): TemplateResult {
   </div>`;
 }
 
-function cell(c: Ctx, di: number, kind: 'min' | 'max', compact: boolean): TemplateResult {
+/** `compact` shortens the title, `brief` the time (and leaves the hourly mean out). */
+function cell(
+  c: Ctx,
+  di: number,
+  kind: 'min' | 'max',
+  compact: boolean,
+  brief: boolean,
+): TemplateResult {
   const e = c.m.ext[di]!;
   const mode = c.cfg.extremes_resolution;
   const slot: Extreme = e[kind];
@@ -91,9 +111,9 @@ function cell(c: Ctx, di: number, kind: 'min' | 'max', compact: boolean): Templa
     data-e=${main.end}
   >
     <i>${label}</i><b>${price(c, main.v)}</b>
-    <span>${range(main.start, main.end, c.tz, compact)}${main.ties ? ' +' + main.ties : ''}</span>
+    <span>${range(main.start, main.end, c.tz, brief)}${main.ties ? ' +' + main.ties : ''}</span>
     ${
-      !compact && mode === 'both' && hour
+      !brief && mode === 'both' && hour
         ? html`<u>${range(hour.start, hour.end, c.tz)} · ${price(c, hour.v)} ${T(c, 'avg')}</u>`
         : nothing
     }
@@ -101,24 +121,30 @@ function cell(c: Ctx, di: number, kind: 'min' | 'max', compact: boolean): Templa
 }
 
 /** Placeholder with the size of a real cell while tomorrow is not published. */
-function waitCell(c: Ctx, kind: string, id: string, compact: boolean): TemplateResult {
+function waitCell(
+  c: Ctx,
+  kind: string,
+  id: string,
+  compact: boolean,
+  brief: boolean,
+): TemplateResult {
   const e = c.m.ext[0]!;
   return html`<div class="x wt">
     <i>${T(c, compact ? 'tomorrow_short' : 'tomorrow')} ${T(c, kind)}</i><b>–</b
     ><span id=${id}></span>
-    ${!compact && c.cfg.extremes_resolution === 'both' && e.hmin ? html`<u>&nbsp;</u>` : nothing}
+    ${!brief && c.cfg.extremes_resolution === 'both' && e.hmin ? html`<u>&nbsp;</u>` : nothing}
   </div>`;
 }
 
-function extremesGrid(c: Ctx, compact = false): TemplateResult | typeof nothing {
+function extremesGrid(c: Ctx, compact = false, brief = compact): TemplateResult | typeof nothing {
   const { m } = c;
   if (!c.cfg.extremes || !m.ext[0]) return nothing;
   return html`<div class="ex">
-    ${cell(c, 0, 'min', compact)}${cell(c, 0, 'max', compact)}
+    ${cell(c, 0, 'min', compact, brief)}${cell(c, 0, 'max', compact, brief)}
     ${
       m.ext[1]
-        ? html`${cell(c, 1, 'min', compact)}${cell(c, 1, 'max', compact)}`
-        : html`${waitCell(c, 'min', 'tw', compact)}${waitCell(c, 'max', 'tp', compact)}`
+        ? html`${cell(c, 1, 'min', compact, brief)}${cell(c, 1, 'max', compact, brief)}`
+        : html`${waitCell(c, 'min', 'tw', compact, brief)}${waitCell(c, 'max', 'tp', compact, brief)}`
     }
   </div>`;
 }
@@ -145,11 +171,14 @@ function tomorrowLine(c: Ctx): TemplateResult {
     : html`<div class="sl" id="ts"></div>`;
 }
 
-function axis(c: Ctx, compact: boolean): TemplateResult {
-  const hours = compact ? ['00', '12'] : ['00', '06', '12', '18'];
-  const day = (k: string): TemplateResult[] =>
-    hours.map((h, i) => html`<span>${i ? h : T(c, k) + ' ' + h}</span>`);
-  return html`<div class="ax">${day('today')}${day('tomorrow')}</div>`;
+/** Every label is rendered at its place; the card hides the ones that do not fit. */
+function axis(c: Ctx): TemplateResult {
+  const day = (k: string, d: number): TemplateResult[] =>
+    ['00', '06', '12', '18'].map(
+      (h, i) =>
+        html`<span class="h${i}" style="left:${d + i * 12.5}%">${i ? h : T(c, k) + ' ' + h}</span>`,
+    );
+  return html`<div class="ax" id="ax">${day('today', 0)}${day('tomorrow', 50)}</div>`;
 }
 
 const ICONS = svg`<svg class="defs" aria-hidden="true">
@@ -181,10 +210,10 @@ function chart(c: Ctx, compact: boolean): TemplateResult {
   if (c.view === 'dial')
     return html`<div class="cw dw ${fade}">
       <div class="ch" id="ch" tabindex="0" role="img" aria-label=${label}>
-        ${dialSvg(m, price(c, m.price), m.level === NO_LEVEL ? '' : T(c, 'level_' + m.level), compact, c.u)}
+        ${c.dial ? c.dial.svg(m, price(c, m.price), m.level === NO_LEVEL ? '' : T(c, 'level_' + m.level), compact, c.u) : nothing}
       </div>
       ${
-        compact
+        compact && c.dial
           ? html`<div class="dk">
               <span class="k0">${T(c, 'dial_inner')}</span
               ><span class="k1">${T(c, 'dial_outer')}</span>
@@ -199,7 +228,7 @@ function chart(c: Ctx, compact: boolean): TemplateResult {
       ${barsSvg(m, c.g, c.cfg.tariff_periods !== 'none')}<i class="now" id="now"></i>
       ${m.days[1] ? nothing : html`<span class="tm" id="tb" style="left:${((c.g.u0 / c.g.w) * 100).toFixed(2)}%"></span>`}
     </div>
-    ${axis(c, compact || c.narrow || c.layout !== 'full')}
+    ${axis(c)}
   </div>`;
 }
 
@@ -278,7 +307,7 @@ function small(c: Ctx): TemplateResult {
 }
 
 /** In the fixed-height large layout the legend gives way to the notice and to the dial. */
-const roomy = (c: Ctx): boolean => !c.toast && c.view !== 'dial';
+const roomy = (c: Ctx): boolean => !c.toast && c.view !== 'dial' && !c.low;
 
 const toast = (c: Ctx): unknown =>
   c.toast ? html`<div class="toast ${c.lite ? '' : 'in'}" role="status">${c.toast}</div>` : nothing;
@@ -301,7 +330,7 @@ export function body(c: Ctx): unknown {
       return html`<button class="hd" data-act="more" aria-expanded=${c.more ? 'true' : 'false'}>
           ${bubble(c)}${phrase(c, true)}
         </button>
-        ${toast(c)}${extremesGrid(c)}${title(c)}${chart(c, false)}
+        ${toast(c)}${extremesGrid(c, false, c.narrow)}${title(c)}${chart(c, false)}
         ${c.more && c.cfg.appliances.length ? quickWindows(c) : roomy(c) ? legend(c) : nothing}`;
     default:
       return html`<div class="hd">${bubble(c)}${phrase(c, true)}</div>

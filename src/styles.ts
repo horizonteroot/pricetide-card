@@ -151,21 +151,28 @@ export const styles = `
     white-space: nowrap;
     vertical-align: 1px;
   }
+  /* Four in a row from 560 px of card width (526 px here), 2 x 2 below. */
   .ex {
     display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
+    grid-template-columns: repeat(
+      auto-fit,
+      minmax(max(25% - 7px, min(50% - 5px, (526px - 100%) * 999)), 1fr)
+    );
     gap: 8px;
   }
-  .narrow .ex {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
+  /* The time goes under the price when both do not fit on one line. */
   .x {
-    display: block;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    align-content: flex-start;
+    column-gap: 6px;
     box-sizing: border-box;
     min-width: 0;
     min-height: 44px;
     margin: 0;
     padding: 8px 10px;
+    overflow: hidden;
     border: 0;
     border-radius: 10px;
     background: var(--tc);
@@ -190,24 +197,29 @@ export const styles = `
   }
   .x i,
   .x u {
-    display: block;
-    overflow: hidden;
+    flex: none;
+    width: 100%;
     font-style: normal;
     text-decoration: none;
-    font-size: 11px;
     color: var(--fg2);
+  }
+  .x i,
+  .x b,
+  .x span {
+    min-width: 0;
+    overflow: hidden;
     white-space: nowrap;
     text-overflow: ellipsis;
+  }
+  .x i,
+  .x u,
+  .x span {
+    font-size: 11px;
   }
   .x b {
     font-size: 18px;
     font-weight: 600;
     color: var(--xc);
-  }
-  .x span {
-    margin-left: 6px;
-    font-size: 12px;
-    white-space: nowrap;
   }
   .x.wt {
     border: 1px dashed var(--fg2);
@@ -229,11 +241,6 @@ export const styles = `
     font-size: 12px;
     color: var(--fg2);
     text-align: center;
-  }
-  .dt {
-    fill: var(--fg2);
-    font-size: 9.5px;
-    text-anchor: middle;
   }
   .sur {
     font-size: 12px;
@@ -411,6 +418,7 @@ export const styles = `
     background: var(--fg);
   }
   .ax {
+    position: relative;
     display: flex;
     font-size: 11px;
     color: var(--fg2);
@@ -418,6 +426,19 @@ export const styles = `
   .ax span {
     flex: 1;
     white-space: nowrap;
+  }
+  /* Chart axis: the card hides the labels that do not fit (see _onAxis). */
+  #ax {
+    flex: none;
+    height: 1.3em;
+  }
+  #ax span {
+    position: absolute;
+  }
+  [data-h] .h1,
+  [data-h] .h3,
+  [data-h='2'] .h2 {
+    visibility: hidden;
   }
   .lg {
     display: flex;
@@ -541,10 +562,22 @@ export const styles = `
   .medium .x,
   .medium_plus .x {
     min-height: 0;
-    padding: 4px 8px;
+    padding: 4px 6px;
+  }
+  /* Two lines per cell is all the height there is: one line for price and time. */
+  .medium .x {
+    display: block;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  .medium .x i {
+    display: block;
   }
   .medium .x b {
     font-size: 15px;
+  }
+  .medium .x span {
+    margin-left: 5px;
   }
   .medium_plus {
     gap: 8px;
@@ -571,17 +604,16 @@ export const styles = `
   .medium_plus .hl {
     font-size: 13px;
   }
+  .medium_plus .ex {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 4px;
+  }
   .medium_plus .x {
-    padding: 4px 6px;
-    overflow: hidden;
-    white-space: nowrap;
+    padding: 4px 5px;
+    column-gap: 3px;
   }
   .medium_plus .x b {
     font-size: 13px;
-  }
-  .medium_plus .x span {
-    margin-left: 3px;
-    font-size: 11px;
   }
   .medium_plus .ch {
     flex: 1 1 0;
@@ -590,9 +622,12 @@ export const styles = `
   .medium_plus .tm {
     font-size: 11px;
   }
-  .large .ex,
-  .narrow .ex {
+  .large .ex {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .low .x {
+    min-height: 0;
+    padding: 4px 10px;
   }
   button.hd {
     width: 100%;
@@ -670,84 +705,9 @@ export const styles = `
       opacity: 0;
     }
   }
-  /* Dial */
+  /* Dial: only the boxes. What is drawn inside comes with its chunk. */
   .auto .dw .ch {
     height: 260px;
-  }
-  .r0,
-  .r1,
-  .dsun,
-  .dwin,
-  .dsel {
-    fill: none;
-    stroke-width: 18px;
-  }
-  .r1 {
-    stroke-width: 14px;
-  }
-  .s0 {
-    stroke: var(--l0);
-  }
-  .s1 {
-    stroke: var(--l1);
-  }
-  .s2 {
-    stroke: var(--l2);
-  }
-  .s3 {
-    stroke: var(--l3);
-  }
-  .s4 {
-    stroke: var(--l4);
-  }
-  .ghost {
-    stroke: var(--fg2);
-    opacity: 0.15;
-  }
-  .dsun {
-    stroke: var(--sun);
-    stroke-width: 2.5px;
-  }
-  .dwin {
-    stroke: var(--win);
-    stroke-width: 2.5px;
-  }
-  .dsel {
-    stroke: var(--fg);
-    stroke-width: 22px;
-    opacity: 0.35;
-  }
-  .dlo,
-  .dhi {
-    fill: var(--l0);
-    stroke: var(--fg);
-    stroke-width: 1.5px;
-  }
-  .dhi {
-    fill: var(--l4);
-  }
-  .nd {
-    stroke: var(--fg);
-    stroke-width: 2px;
-    stroke-linecap: round;
-    transform-origin: 110px 110px;
-  }
-  .dp,
-  .dl,
-  .dh {
-    fill: var(--fg);
-    font-size: 22px;
-    font-weight: 600;
-    text-anchor: middle;
-  }
-  .mini .dp {
-    font-size: 30px;
-  }
-  .dl,
-  .dh {
-    fill: var(--fg2);
-    font-size: 10px;
-    font-weight: 400;
   }
   /* The dial of the large layout grows under the title row: its corners are empty. */
   .large .dw {
@@ -764,28 +724,6 @@ export const styles = `
   .medium_plus .dw .ch {
     flex: none;
     width: 104px;
-  }
-  .dk {
-    display: flex;
-    flex-direction: column;
-    justify-content: center;
-    gap: 3px;
-    font-size: 11px;
-    color: var(--fg2);
-  }
-  .dk span::before {
-    content: '';
-    display: inline-block;
-    width: 8px;
-    height: 8px;
-    margin-right: 5px;
-    border-radius: 50%;
-    background: var(--c, var(--fg2));
-  }
-  .dk .k0::before {
-    width: 5px;
-    height: 5px;
-    margin: 0 6px 1px 1px;
   }
   .qw div {
     display: flex;

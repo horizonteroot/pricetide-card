@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   build:
-    name: Lint, test, bench, build and performance
+    name: Lint, test, bench, build, layout and performance
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -32,5 +32,7 @@ jobs:
         run: pnpm size
       - name: Install Chromium
         run: pnpm exec playwright install --with-deps chromium
+      - name: Layout (no text overlaps or leaves its box)
+        run: pnpm layout
       - name: Performance (CPU 4x slower)
         run: pnpm perf

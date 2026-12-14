@@ -11,11 +11,10 @@ import { everyMinute, onFrame } from './ticker';
 import { liteMode, unwatch } from './perf';
 import { pickLayout } from './layout';
 import { barsGeom, xOf } from './views/bars';
-import { needle, selArc } from './views/dial';
-import { body, type Ctx, type Detail } from './render';
+import { body, type Ctx, type Detail, type Dial } from './render';
 import { styles } from './styles';
 
-export const VERSION = '0.1.3';
+export const VERSION = '0.1.4';
 
 const VIEW_KEY = 'pricetide-view';
 const chunks: Record<string, Promise<any>> = {};
@@ -65,6 +64,8 @@ export class PriceTideCard extends HTMLElement {
   private _auto?: LayoutName;
   private _view?: string;
   private _detail?: Detail;
+  private _dv?: Dial;
+  private _h = 0;
   /** Highlighted time range [start, end]. */
   private _sel?: [number, number];
   private _refs: Record<string, HTMLElement | SVGElement | null> = {};
@@ -72,6 +73,7 @@ export class PriceTideCard extends HTMLElement {
   private _toast?: string;
   private _u = 1;
   private _dial?: Element | null;
+  private _axis?: Element | null;
   private _toastTimer?: ReturnType<typeof setTimeout>;
   private _heat?: { render(c: Ctx, rows: unknown): unknown };
   private _week?: unknown;
@@ -190,6 +192,7 @@ export class PriceTideCard extends HTMLElement {
         for (const e of entries) {
           const r = e.contentRect;
           if (e.target === this) this._onResize(r.width, r.height);
+          else if (e.target.id === 'ax') this._onAxis(e.target, r.width);
           else this._onDial(Math.min(r.width, r.height));
         }
       });
@@ -203,7 +206,7 @@ export class PriceTideCard extends HTMLElement {
     document.removeEventListener('visibilitychange', this._onVisibility);
     if (this._io) this._io.disconnect();
     if (this._ro) this._ro.disconnect();
-    this._io = this._ro = this._dial = undefined;
+    this._io = this._ro = this._dial = this._axis = undefined;
     clearTimeout(this._toastTimer);
     this._toast = this._toastTimer = undefined;
     this._sleep();
@@ -215,18 +218,54 @@ export class PriceTideCard extends HTMLElement {
     const u = size ? Math.round(4640 / size) / 20 : 1;
     if (u !== this._u) {
       this._u = u;
-      this.requestUpdate();
+      this._resized();
     }
+  }
+
+  /**
+   * Chart axis: show the labels that fit in the measured width with at least
+   * 8 px between them. The intermediate hours go first (06 and 18, then 12);
+   * the label at the start of each day always stays.
+   */
+  private _onAxis(ax: Element, w: number): void {
+    const labels = ax.children;
+    let step = 1;
+    for (let i = 0; i < 8 && step < 4; i += step)
+      if ((labels[i] as HTMLElement).offsetWidth + (i + step < 8 ? 8 : 0) > (w * step) / 8) {
+        step *= 2;
+        i = -step;
+      }
+    const hide = step > 1 ? String(step / 2) : null;
+    if (ax.getAttribute('data-h') !== hide)
+      if (hide) ax.setAttribute('data-h', hide);
+      else ax.removeAttribute('data-h');
   }
 
   private _onResize(w: number, h: number): void {
     if (!w) return;
     const cfg = this._config;
-    const before = this._layoutName + (w < 400) + (w >= 720);
+    const key = (): string =>
+      this._layoutName + (this._w && this._w < 400) + (this._w >= 720) + (this._h < 420);
+    const before = key();
     this._w = w;
+    this._h = h;
     if (cfg && cfg.layout === 'auto')
       this._auto = pickLayout(w, h, this.layout === 'grid', this._auto);
-    if (before !== this._layoutName + (w < 400) + (w >= 720)) this.requestUpdate();
+    if (before !== key()) this._resized();
+  }
+
+  /**
+   * Render after a size change. A card with a free height changes its own
+   * size when it renders: doing that inside the observer callback is reported
+   * as a "ResizeObserver loop", so it waits for the next frame.
+   */
+  private _resized(): void {
+    if (this.layout === 'grid') this.requestUpdate();
+    else
+      onFrame(() => {
+        this.requestUpdate();
+        return false;
+      });
   }
 
   private get _layoutName(): LayoutName {
@@ -430,6 +469,10 @@ export class PriceTideCard extends HTMLElement {
         } else if (name === 'heatmap' && !this._heat) {
           this._heat = mod;
           this.requestUpdate();
+        } else if (name === 'dial' && !this._dv) {
+          this._dv = mod;
+          this._switched = true;
+          this.requestUpdate();
         }
       },
       () => undefined,
@@ -452,6 +495,15 @@ export class PriceTideCard extends HTMLElement {
       this._view = stored === 'bars' || stored === 'dial' ? stored : cfg.default_view;
     }
     const layout = this._layoutName;
+    // The dial is its own chunk: asked for only when it is the view to show.
+    if (
+      this._view === 'dial' &&
+      !this._dv &&
+      layout !== 'chip' &&
+      layout !== 'small' &&
+      layout !== 'medium'
+    )
+      this._need('dial');
     // Appliances, solar and spending live in the detail chunk.
     if (
       !this._detail &&
@@ -478,6 +530,8 @@ export class PriceTideCard extends HTMLElement {
       switched: this._switched,
       g: barsGeom(m.s, cfg, this._tz),
       detail: this._detail,
+      dial: this._dv,
+      low: layout === 'large' && !!this._h && this._h < 420,
       hist: this._hist,
       toast: this._toast,
       u: this._u,
@@ -502,9 +556,9 @@ export class PriceTideCard extends HTMLElement {
       if (this._heat && this._week) c.extra = this._heat.render(c, this._week);
     }
     this._ctx = c;
-    const cls = `${layout} ${cfg.style}${this._lite ? ' lite' : ''}${c.narrow ? ' narrow' : ''}${c.wide ? ' wide' : ''}${this.layout === 'grid' ? '' : ' auto'}`;
+    const cls = `${layout} ${cfg.style}${this._lite ? ' lite' : ''}${c.narrow ? ' narrow' : ''}${c.wide ? ' wide' : ''}${c.low ? ' low' : ''}${this.layout === 'grid' ? '' : ' auto'}`;
     return html`<style>
-        ${styles}${this._detail ? this._detail.css : ''}
+        ${styles}${this._detail ? this._detail.css : ''}${this._dv ? this._dv.css : ''}
       </style>
       <ha-card
         class=${cls}
@@ -523,7 +577,7 @@ export class PriceTideCard extends HTMLElement {
   private _updated(): void {
     const root = this.shadowRoot!;
     const refs: Record<string, HTMLElement | SVGElement | null> = {};
-    for (const id of ['hl', 'sl', 'tw', 'tp', 'ts', 'tb', 'now', 'sel', 'nd', 'dsel', 'ch'])
+    for (const id of ['hl', 'sl', 'tw', 'tp', 'ts', 'tb', 'now', 'sel', 'nd', 'dsel', 'ch', 'ax'])
       refs[id] = root.getElementById(id);
     // The dial is sized from its own box, read by the resize observer.
     const ch = this._view === 'dial' ? refs.ch : null;
@@ -532,6 +586,12 @@ export class PriceTideCard extends HTMLElement {
       if (ch) this._ro.observe(ch);
     }
     this._dial = ch;
+    // The axis is measured again after every render: its texts may have changed.
+    if (this._ro) {
+      if (this._axis) this._ro.unobserve(this._axis);
+      if (refs.ax) this._ro.observe(refs.ax);
+    }
+    this._axis = refs.ax;
     this._refs = refs;
     this._arrived = this._switched = false;
     this._patch();
@@ -550,7 +610,8 @@ export class PriceTideCard extends HTMLElement {
       sel.setAttribute('x', String(x0));
       sel.setAttribute('width', String(range ? Math.max(0, xOf(m.s, c.g, range[1]) - x0) : 0));
     }
-    if (r.dsel) r.dsel.setAttribute('d', range ? selArc(m, range[0], range[1]) : '');
+    const dv = this._dv;
+    if (r.dsel && dv) r.dsel.setAttribute('d', range ? dv.selArc(m, range[0], range[1]) : '');
     if (selectionOnly) return;
     c.hass = this._hass!;
     c.hist = this._hist;
@@ -582,7 +643,7 @@ export class PriceTideCard extends HTMLElement {
       now.style.opacity = x < 0 ? '0' : '';
     }
     const nd = r.nd as SVGElement | null;
-    if (nd) nd.style.transform = `rotate(${needle(m).toFixed(2)}deg)`;
+    if (nd && dv) nd.style.transform = `rotate(${dv.needle(m).toFixed(2)}deg)`;
     if (c.detail) c.detail.patch(c, this.shadowRoot!);
   }
 }

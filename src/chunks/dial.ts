@@ -1,11 +1,18 @@
-// 24-hour dial: today on the inner ring, tomorrow on the outer one. One
-// stroked path per colour level and ring.
+// Lazy chunk: 24-hour dial, today on the inner ring and tomorrow on the outer
+// one. One stroked path per colour level and ring. Loaded when the dial is
+// the view to show (default_view or the choice remembered on the device) or
+// when "Dial" is pressed.
 
-import { svg, type TemplateResult } from 'lit/html.js';
 import type { Day } from '../types';
 import type { Model, Static } from '../model';
+import type { Dial } from '../render';
 import { NO_LEVEL } from '../compute';
 import { MIN } from '../time';
+import { css } from './dial-styles';
+
+interface Api {
+  svg: (strings: TemplateStringsArray, ...values: unknown[]) => unknown;
+}
 
 const C = 110;
 /** Ring radius: inner (today) and outer (tomorrow). */
@@ -67,15 +74,16 @@ const chord = (y: number): number => Math.sqrt(Math.max(0, 43 * 43 - y * y));
  * the hour labels are sized so they never render below 22, 12 and 11 px; a
  * label that does not fit at that size is left out instead of shrunk.
  */
-export function dialSvg(
+function dialSvg(
+  svg: Api['svg'],
   m: Model,
   price: string,
   level: string,
   mini: boolean,
   u = 1,
-): TemplateResult {
+): unknown {
   const g = rings(m.s);
-  const dots: TemplateResult[] = [];
+  const dots: unknown[] = [];
   m.days.forEach((d, di) => {
     const e = m.s.full[di];
     if (!d || !e) return;
@@ -99,7 +107,7 @@ export function dialSvg(
       }
     });
   const sun = runs(m.sol[0] && m.sol[0].sun, 49.5);
-  const ring = (di: number): TemplateResult[] =>
+  const ring = (di: number): unknown[] =>
     g[di].map((d, l) => (d ? svg`<path class="r${di} s${l}" d=${d}/>` : svg``));
   // Font sizes in SVG units.
   const fp = mini ? 30 : r1(Math.max(22, Math.min(22 * u, 150 / price.length)));
@@ -108,7 +116,7 @@ export function dialSvg(
   if (fl && level.length * 0.5 * fl > 2 * chord(stack() / 2)) fl = 0;
   const top = C - stack() / 2;
   const fh = mini ? 0 : r1(Math.max(10, 11 * u));
-  const text = (cls: string, x: number, y: number, size: number, value: string): TemplateResult =>
+  const text = (cls: string, x: number, y: number, size: number, value: string): unknown =>
     svg`<text class=${cls} x=${x} y=${r1(y)} style="font-size:${size}px">${value}</text>`;
   return svg`<svg class="dial ${mini ? 'mini' : ''}" viewBox="-6 -6 232 232" aria-hidden="true">
     ${
@@ -157,3 +165,12 @@ export function selArc(m: Model, start: number, end: number): string {
 /** Needle rotation in degrees for the current time. */
 export const needle = (m: Model): number =>
   m.days[0] ? frac(m.days[0], m.now) * 360 : ((m.now / MIN) % 1440) / 4;
+
+export default function create(api: Api): Dial {
+  return {
+    css,
+    svg: (m, price, level, mini, u) => dialSvg(api.svg, m, price, level, mini, u),
+    needle,
+    selArc,
+  };
+}

@@ -5,6 +5,7 @@ import { onFrame } from '../src/ticker';
 import { activity } from '../src/ticker';
 import createDetail from '../src/chunks/detail';
 import createEditor from '../src/chunks/editor';
+import createDial from '../src/chunks/dial';
 import createHeatmap from '../src/chunks/heatmap';
 import { D0, H, hass, pvpc, quarterList, TODAY, TOMORROW } from './helpers';
 import { benchConfig, benchExtras } from '../bench/scenario';
@@ -16,6 +17,7 @@ const SOURCES: Record<string, (a: any) => unknown> = {
   detail: createDetail as any,
   editor: createEditor as any,
   heatmap: createHeatmap as any,
+  dial: createDial as any,
 };
 PriceTideCard.load = async (name: string) => ({ default: SOURCES[name] });
 
@@ -299,10 +301,109 @@ describe('layouts at their reference size', () => {
     expect(root(card).querySelectorAll('.x')).toHaveLength(4);
     expect([...root(card).querySelectorAll('.ax span')].map((s) => s.textContent)).toEqual([
       'Today 00',
+      '06',
       '12',
+      '18',
       'Tomorrow 00',
+      '06',
       '12',
+      '18',
     ]);
+  });
+
+  it('axis: hides the labels that do not fit, 06 and 18 first, then 12', async () => {
+    const card = await mount({ layout: 'full' }, [390, 900]);
+    const ax = root(card).getElementById('ax')!;
+    // Measured text widths in px: "Today 00", "06", "12", "18", "Tomorrow 00", ...
+    const widths = [48, 13, 13, 13, 66, 13, 13, 13];
+    [...ax.children].forEach((el, i) =>
+      Object.defineProperty(el, 'offsetWidth', { value: widths[i], configurable: true }),
+    );
+    const at = (w: number): string | null => {
+      (card as any)._onAxis(ax, w);
+      return ax.getAttribute('data-h');
+    };
+    // 8 labels need 66 + 8 px per eighth of the width.
+    expect(at(1168)).toBeNull();
+    expect(at(592)).toBeNull();
+    expect(at(591)).toBe('1');
+    // Phone: "Tomorrow 00" + 8 px no longer fits in an eighth, but it does in a quarter.
+    expect(at(356)).toBe('1');
+    expect(at(296)).toBe('1');
+    expect(at(295)).toBe('2');
+    expect(at(120)).toBe('2');
+    // Wider again: everything comes back.
+    expect(at(800)).toBeNull();
+    const css = root(card).querySelector('style')!.textContent!;
+    expect(css).toMatch(
+      /\[data-h\] \.h1,\s*\[data-h\] \.h3,\s*\[data-h='2'\] \.h2\s*\{\s*visibility:\s*hidden/,
+    );
+    expect([...ax.children].map((el) => el.className)).toEqual([
+      'h0',
+      'h1',
+      'h2',
+      'h3',
+      'h0',
+      'h1',
+      'h2',
+      'h3',
+    ]);
+  });
+
+  it('a width reported after the first render is applied at once', async () => {
+    // The dashboard opened again: the chunks are in memory and the card
+    // renders before its size is known.
+    const card = await mount({
+      ...benchConfig,
+      entity: 'sensor.pvpc',
+      adapter: 'pvpc',
+      layout: 'full',
+    });
+    expect(cls(card)).not.toContain('narrow');
+    (card as any)._onResize(390, 900);
+    await settle(card);
+    expect(cls(card)).toContain('narrow');
+    (card as any)._onResize(800, 900);
+    await settle(card);
+    expect(cls(card)).not.toContain('narrow');
+    expect(cls(card)).toContain('wide');
+  });
+
+  it('extremes: the grid and the wrapping are decided by the style sheet alone', async () => {
+    const card = await mount({ layout: 'full' });
+    const css = root(card).querySelector('style')!.textContent!;
+    // 2 x 2 below 560 px of card width (526 px of content), four in a row from there.
+    expect(css).toMatch(/\.ex\s*\{[^}]*auto-fit[^}]*\(526px - 100%\) \* 999/);
+    expect(css).not.toMatch(/\.narrow \.ex/);
+    expect(css).toMatch(/\.x\s*\{[^}]*flex-wrap:\s*wrap[^}]*overflow:\s*hidden/);
+    expect([...root(card).querySelectorAll('.x i')].map((i) => i.textContent)).toEqual([
+      'Today min',
+      'Today max',
+      'Tomorrow min',
+      'Tomorrow max',
+    ]);
+  });
+
+  it('large on a narrow card: full titles, short times and no hourly mean', async () => {
+    const quarter = hass({
+      ...states(),
+      'sensor.q': {
+        state: '0.1',
+        attributes: { unit_of_measurement: '€/kWh', prices: quarterList(D0, 192) },
+      },
+    });
+    const config = { layout: 'large', entity: 'sensor.q', adapter: 'generic' };
+    const wide = await mount(config, [400, 440], quarter);
+    expect(root(wide).querySelectorAll('.x u')).toHaveLength(4);
+    expect(cls(wide)).not.toContain('low');
+    expect(root(wide).querySelector('.lg')).not.toBeNull();
+    const card = await mount(config, [300, 376], quarter);
+    expect(root(card).querySelectorAll('.x u')).toHaveLength(0);
+    expect(text(card, '.x i')).toBe('Today min');
+    expect(text(card, '.x span')).toMatch(/^\d\d:\d\d( +\+\d+)?$/);
+    // Not enough height for the legend either.
+    expect(cls(card)).toContain('low');
+    expect(root(card).querySelector('.lg')).toBeNull();
   });
 
   it('large: no appliances until the header is tapped', async () => {
@@ -362,6 +463,60 @@ describe('layouts at their reference size', () => {
 });
 
 describe('view selector', () => {
+  it('the dial is a lazy chunk: asked for only when the dial is the view to show', async () => {
+    const spy = vi.spyOn(PriceTideCard, 'chunk');
+    const names = (): string[] => spy.mock.calls.map((c) => c[0]);
+    const card = await mount({ layout: 'large' });
+    expect(names()).not.toContain('dial');
+    (root(card).querySelector('.seg button[data-v="dial"]') as HTMLElement).click();
+    await settle(card);
+    expect(names()).toContain('dial');
+    expect(root(card).querySelector('svg.dial')).not.toBeNull();
+    expect(root(card).querySelector('style')!.textContent).toContain('.nd');
+    spy.mockClear();
+    // default_view: dial asks for it on the first render...
+    localStorage.clear();
+    await mount({ layout: 'large', default_view: 'dial' });
+    expect(names()).toContain('dial');
+    spy.mockClear();
+    // ...and so does the view remembered on the device.
+    localStorage.setItem('pricetide-view', 'dial');
+    await mount({ layout: 'medium_plus' });
+    expect(names()).toContain('dial');
+    spy.mockClear();
+    // Layouts without a chart never do.
+    await mount({ layout: 'medium' });
+    await mount({ layout: 'small' });
+    expect(names()).not.toContain('dial');
+    spy.mockRestore();
+  });
+
+  it('while the dial chunk loads the chart is an empty box of the dial size', async () => {
+    const load = PriceTideCard.load;
+    const chunks = PriceTideCard.chunk;
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    PriceTideCard.chunk = ((name: string) =>
+      name === 'dial'
+        ? gate.then(() => chunks.call(PriceTideCard, name))
+        : chunks.call(PriceTideCard, name)) as any;
+    const card = await mount({ layout: 'large', default_view: 'dial' });
+    expect(root(card).querySelector('.cw.dw .ch')).not.toBeNull();
+    expect(root(card).querySelector('svg.dial')).toBeNull();
+    expect(root(card).querySelector('svg.bars, .ax')).toBeNull();
+    expect(
+      root(card).querySelector('.seg button[data-v="dial"]')!.getAttribute('aria-pressed'),
+    ).toBe('true');
+    release();
+    await settle(card);
+    expect(root(card).querySelector('svg.dial')).not.toBeNull();
+    expect((root(card).getElementById('nd') as unknown as SVGElement).style.transform).toMatch(
+      /^rotate/,
+    );
+    PriceTideCard.chunk = chunks;
+    PriceTideCard.load = load;
+  });
+
   it('switches the chart only, with real pressed buttons', async () => {
     const card = await mount({ layout: 'large' });
     const head = text(card, '.hd');

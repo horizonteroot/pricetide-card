@@ -3,6 +3,7 @@
 //   mode=auto|full|lite   view=bars|dial   lang=en|es   theme=dark|light
 //   at=HH:MM (start the clock at that time)   date=YYYY-MM-DD   tomorrow=0   quarter=1
 //   hidden=1 (card kept off-screen)   hz=1 (hass updates per second)
+//   w=, h= (card size in px, for the single-card scenes)   font= (page font family)
 import { createHass, nextHass } from './mock.js';
 import './icons.js';
 
@@ -24,6 +25,7 @@ if (at || date) {
   Date.now = () => real() + offset;
 }
 if (q.get('theme') === 'light') document.body.classList.add('light');
+if (q.get('font')) document.body.style.fontFamily = q.get('font');
 
 await import('../dist/pricetide-card.js');
 
@@ -84,8 +86,8 @@ const rich = {
 };
 
 const size = (rows, cols = 12) => ({
-  w: Math.round((cols / 12) * 400 - (cols < 12 ? 4 : 0)),
-  h: rows * 56 + (rows - 1) * 8,
+  w: +(q.get('w') || Math.round((cols / 12) * 400 - (cols < 12 ? 4 : 0))),
+  h: +(q.get('h') || rows * 56 + (rows - 1) * 8),
 });
 const SCENES = {
   full: [{ cfg: { ...rich, layout: 'full' }, w: +(q.get('w') || 1200) }],
@@ -106,11 +108,17 @@ let hass = createHass({
 });
 const cards = [];
 
-function add(parent, cfg, w, h, grid) {
+function create(cfg, fixed) {
   const card = document.createElement('pricetide-card');
-  if (h || grid) card.layout = 'grid';
+  if (fixed) card.layout = 'grid';
   card.setConfig(cfg);
   card.hass = hass;
+  card.demo = [cfg, fixed];
+  return card;
+}
+
+function add(parent, cfg, w, h, grid) {
+  const card = create(cfg, h || grid);
   const cell = document.createElement('div');
   cell.className = 'cell';
   if (grid) cell.style.cssText = grid;
@@ -163,6 +171,14 @@ window.__demo = {
   cards,
   get hass() {
     return hass;
+  },
+  /** Replace every card with a new one, like the dashboard does when the view is opened again. */
+  remount() {
+    cards.forEach((old, i) => {
+      const card = create(...old.demo);
+      old.replaceWith(card);
+      cards[i] = card;
+    });
   },
   /** Simulate tomorrow's prices being published. */
   publish() {

@@ -4,6 +4,31 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.1.4]
+
+Layout fixes after a test on a phone (about 390 px wide, full layout).
+
+### Fixed
+
+- Extremes on narrow cards: the four cells were laid out in one row and did not fit, so the time ran over the next cell, the titles were cut and the countdown left its cell. Below 560 px of card width they are now a 2 × 2 grid (today on top, tomorrow below), with the full "Tomorrow min" and "Tomorrow max" titles from 360 px. Inside a cell the time goes under the price when both do not fit on one line, and no text can leave its cell. The grid is decided by the style sheet, so it no longer depends on when the card is measured.
+- Axis of the 48-hour strip: the labels overlapped ("Today 0006"). The card now measures the labels and shows only the ones that fit with at least 8 px between them: 06 and 18 go first, then 12. "Today 00" and "Tomorrow 00" are always shown.
+- A card that was created before its size was known (the dashboard opened a second time) kept the desktop arrangement on a phone until the next price change. The size is now applied as soon as it is reported.
+- Large layout on a narrow card (under 400 px): the extremes use the short time ("04h") so that each cell stays on one line, and under 420 px of height the legend gives way to the chart.
+- Medium plus and medium layouts at their minimum size: the extremes no longer cut their titles or times.
+
+### Changed
+
+- The dial is now a separate file (`pricetide-dial.js`, 1.8 KB gzip) loaded when "Dial" is pressed, or at start when the dial is the default or remembered view. The main file goes from 19.7 KB to 18.9 KB.
+- The time in the extremes cells uses the size of the titles (11 px) in every layout.
+
+### Added
+
+- Layout test in CI (`pnpm layout`): a browser renders the full layout at 360, 390 and 430 px, light and dark, with and without tomorrow's prices, and the other layouts at their minimum size, and checks from the real text boxes that no text overlaps another or leaves its cell.
+
+### When updating
+
+- Nothing to configure. With a manual installation, copy the new `pricetide-dial.js` next to the other files. HACS does it for you.
+
 ## [0.1.3]
 
 Adjustments after the first test on a real installation.
