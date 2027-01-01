@@ -1,6 +1,6 @@
 // How Home Assistant loads and feeds the card: the lazy editor, the chunk
 // addresses, the card picker suggestion and the hass object of 2027.1.
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PriceTideCard, VERSION } from '../src/pricetide-card';
 import { detect, readPrices } from '../src/adapters';
 import createEditor from '../src/chunks/editor';
@@ -219,6 +219,35 @@ describe('stub configuration', () => {
   it('falls back to sensor.pvpc', () => {
     expect(stub({})).toEqual({ entity: 'sensor.pvpc' });
     expect(PriceTideCard.getStubConfig()).toEqual({ entity: 'sensor.pvpc' });
+  });
+});
+
+describe('automatic layout before the size is known', () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    vi.setSystemTime(NOW);
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('draws no layout yet, but the host is already a block that can be measured', async () => {
+    const card = document.createElement('pricetide-card') as PriceTideCard;
+    card.layout = 'grid';
+    card.setConfig({ entity: 'sensor.pvpc', layout: 'auto', performance_mode: 'full' });
+    card.hass = hass({ 'sensor.pvpc': pvpc(TODAY, TOMORROW) });
+    document.body.appendChild(card);
+    await card.updateComplete;
+    const root = card.shadowRoot!;
+    expect(root.querySelector('ha-card')).toBeNull();
+    const css = root.querySelector('style')!.textContent!.replace(/\s+/g, '');
+    expect(css).toMatch(/^:host\{display:block;height:100%;?\}$/);
+
+    // The size arrives: the layout is chosen and drawn.
+    (card as any)._onResize(390, 248);
+    await card.updateComplete;
+    expect(root.querySelector('ha-card')).not.toBeNull();
+    expect(root.querySelector('ha-card')!.className).toContain('medium_plus');
   });
 });
 

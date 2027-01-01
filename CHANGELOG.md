@@ -4,9 +4,23 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.1.6]
+
+### Fixed
+
+- With `layout: auto` (the default) the card could stay empty. While it waited for its size it drew nothing at all, not even its style sheet, so its element was an inline box, the browser reported a width of 0 and the layout was never chosen. Seen with the card inside a plain box from 300 to 1200 px wide, in 0.1.4 and 0.1.5. The card is now a block from the first moment, still without drawing a provisional layout, so nothing jumps when the size arrives.
+
+### Added
+
+- Layout test (`pnpm layout`): `layout: auto` at 390, 768 and 1200 px, with a free and with a fixed height, which fails when the card draws nothing; and the full layout at tablet widths (768 and 1024 px), with and without tomorrow's prices.
+
+### When updating
+
+- Nothing to configure. Coming from 0.1.4 or earlier, clear the cache of the browser or of the Home Assistant app once, because those versions requested their files without a version. From 0.1.5 it is not needed.
+
 ## [0.1.5]
 
-Ready for Home Assistant 2027.1 and for the Marketplace. The card was checked against the 2027.1 beta and needs no change to keep working there.
+Ready for Home Assistant 2027.1 and for the Marketplace. The card was reviewed against the source code of the 2027.1 beta, not run on it, and an automated test reproduces how that version hands `hass` to a card. No change was needed.
 
 ### Fixed
 
@@ -23,7 +37,7 @@ Ready for Home Assistant 2027.1 and for the Marketplace. The card was checked ag
 ### Changed
 
 - The card offered when it is added without an entity prefers the PVPC sensor to the injection, MAG and OMIE sensors of the same integration, which share its price attributes. Without a PVPC sensor it picks a Nord Pool, ENTSO-e or EPEX Spot sensor with its adapter before falling back to `sensor.pvpc`.
-- README: installation through the Marketplace (Home Assistant 2026.11 or newer), with HACS for earlier versions. The resource address is `/local/community/pricetide-card/pricetide-card.js`.
+- README: installation through the Marketplace (Home Assistant 2026.11 or newer), with HACS for earlier versions. The Marketplace adds the resource as `/local/community/pricetide-card/pricetide-card.js`; HACS keeps `/hacsfiles/pricetide-card/pricetide-card.js`.
 - The Validate workflow is named "Marketplace validation".
 
 ### When updating

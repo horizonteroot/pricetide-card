@@ -1,11 +1,12 @@
-// Layout test. Chromium renders the demo page at phone widths and at the
-// minimum size of every layout, and checks the real text boxes
+// Layout test. Chromium renders the demo page at phone, tablet and desktop
+// widths and at the minimum size of every layout, and checks the real text boxes
 // (getBoundingClientRect / getClientRects):
 //   - no text overlaps another text anywhere in the card
 //   - no text leaves its box or is cut: extremes, chart axis and appliances
 //   - the extremes are a 2 x 2 grid below 560 px of card width, 4 x 1 from there
 //   - "Today 00" and "Tomorrow 00" are always on the axis, and the labels
 //     that are shown keep at least 8 px between them
+//   - with layout: auto the card draws at all, at phone, tablet and desktop widths
 // Every case is checked twice: on first load and after the card is created
 // again with the lazy chunks already in memory, which is what the dashboard
 // does when the view is opened a second time.
@@ -33,6 +34,11 @@ CASES.push(
   { name: 'full-560', w: 560 },
   { name: 'full-560-quarter', w: 560, extra: 'quarter=1' },
   { name: 'full-1200', w: 1200 },
+  // Tablets, portrait and landscape.
+  { name: 'full-768', w: 768 },
+  { name: 'full-768-waiting', w: 768, tomorrow: 0 },
+  { name: 'full-1024', w: 1024 },
+  { name: 'full-1024-waiting', w: 1024, tomorrow: 0 },
   // Minimum size of the other layouts: 9 columns of a 12-column phone section.
   { name: 'large-min', scene: 'large', w: 300, h: 376 },
   { name: 'large-min-waiting', scene: 'large', w: 300, h: 376, tomorrow: 0 },
@@ -43,6 +49,16 @@ CASES.push(
   { name: 'medium-min', scene: 'medium', w: 300, h: 120 },
   { name: 'medium-min-waiting', scene: 'medium', w: 300, h: 120, tomorrow: 0 },
 );
+// layout: auto in a plain box: the card has to draw before it knows its size,
+// with a free height (h=0) and with the height fixed by the dashboard.
+for (const [w, h] of [
+  [390, 248],
+  [768, 800],
+  [1200, 800],
+]) {
+  CASES.push({ name: `auto-${w}-free`, scene: 'auto', w, h: 0 });
+  CASES.push({ name: `auto-${w}-fixed`, scene: 'auto', w, h });
+}
 
 // Runs inside the page. Returns the list of problems found in the first card.
 const inspect = () => {
@@ -177,18 +193,33 @@ for (const c of CASES.filter((x) => !only || x.name.includes(only))) {
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
   const query =
-    `scene=${scene}&w=${c.w}${c.h ? '&h=' + c.h : ''}&theme=${c.theme || 'light'}` +
+    `scene=${scene}&w=${c.w}${c.h != null ? '&h=' + c.h : ''}&theme=${c.theme || 'light'}` +
     `&tomorrow=${c.tomorrow === 0 ? 0 : 1}&at=10:30&hz=0&mode=lite${c.extra ? '&' + c.extra : ''}`;
   await page.goto(base + '?' + query);
   const ready = () =>
-    page.waitForFunction(() => {
-      const card = window.__demo && window.__demo.cards[0];
-      const root = card && card.shadowRoot;
-      return root && root.querySelector('ha-card') && (root.querySelector('.ex') || true);
-    });
+    page
+      .waitForFunction(
+        () => {
+          const card = window.__demo && window.__demo.cards[0];
+          const root = card && card.shadowRoot;
+          return !!(root && root.querySelector('ha-card'));
+        },
+        null,
+        { timeout: 5000 },
+      )
+      .then(
+        () => true,
+        () => false,
+      );
   for (const pass of ['first load', 'opened again']) {
     if (pass === 'opened again') await page.evaluate(() => window.__demo.remount());
-    await ready();
+    if (!(await ready())) {
+      failed++;
+      console.log(`FAIL ${c.name.padEnd(28)} ${pass.padEnd(12)}`);
+      console.log('       the card draws nothing: no ha-card after 5 s');
+      for (const e of errors) console.log('       page error: ' + e);
+      continue;
+    }
     await page.waitForTimeout(400);
     const r = await page.evaluate(inspect);
     const problems = [...new Set(r.problems), ...errors.map((e) => 'page error: ' + e)];
@@ -202,7 +233,8 @@ for (const c of CASES.filter((x) => !only || x.name.includes(only))) {
         if (!r.names.includes(`${day[1]} ${k}`))
           problems.push(`title "${day[1]} ${k}" is not shown in full (${r.names.join(', ')})`);
     }
-    if (scene !== 'medium' && !(c.extra || '').includes('view=dial')) {
+    // With layout: auto the card may pick a layout that has no 48-hour axis.
+    if (scene !== 'medium' && scene !== 'auto' && !(c.extra || '').includes('view=dial')) {
       for (const d of day)
         if (!r.axis.includes(d + ' 00')) problems.push(`axis: "${d} 00" is missing`);
       if (c.w >= 1200 && r.axis.length !== 8)

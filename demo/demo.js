@@ -97,7 +97,14 @@ const SCENES = {
   medium: [{ cfg: { ...common, layout: 'medium' }, ...size(2) }],
   small: [{ cfg: { ...common, layout: 'small' }, ...size(2, 6) }],
   chip: [{ cfg: { ...common, layout: 'chip' }, w: 150, h: 40 }],
-  auto: [{ cfg: { ...rich, layout: 'auto' }, w: +(q.get('w') || 400), h: +(q.get('h') || 248) }],
+  // h=0 leaves the height free, as in a masonry view.
+  auto: [
+    {
+      cfg: { ...rich, layout: 'auto' },
+      w: +(q.get('w') || 400),
+      h: q.get('h') === '0' ? 0 : +(q.get('h') || 248),
+    },
+  ],
 };
 
 const stage = document.getElementById('stage');

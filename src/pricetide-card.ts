@@ -14,9 +14,15 @@ import { barsGeom, xOf } from './views/bars';
 import { body, type Ctx, type Detail, type Dial } from './render';
 import { styles } from './styles';
 
-export const VERSION = '0.1.5';
+export const VERSION = '0.1.6';
 
 const VIEW_KEY = 'pricetide-view';
+const WAITING = html`<style>
+  :host {
+    display: block;
+    height: 100%;
+  }
+</style>`;
 const chunks: Record<string, Promise<any>> = {};
 /** Day for which pricetide_tomorrow_available was already fired on this page. */
 let announced = 0;
@@ -510,7 +516,11 @@ export class PriceTideCard extends HTMLElement {
     const cfg = this._config;
     const m = this._m;
     const hass = this._hass;
-    if (!cfg || !m || !hass || (cfg.layout === 'auto' && !this._auto && this._ro)) return nothing;
+    if (!cfg || !m || !hass) return nothing;
+    // Automatic layout before the size is known: nothing is drawn yet, so that no
+    // provisional layout jumps, but the host must already be a block. An inline
+    // host is reported with a width of 0 and the layout would never be chosen.
+    if (cfg.layout === 'auto' && !this._auto && this._ro) return WAITING;
     if (!this._view) {
       let stored: string | null = null;
       try {
