@@ -57,7 +57,7 @@ Without the button: open **Settings > Marketplace > Add from link** and paste `h
 2. Add `https://github.com/horizonteroot/pricetide-card` with the type **Dashboard**.
 3. Search for **PriceTide**, download it and reload the browser.
 
-Both the Marketplace and HACS follow the `main` branch. The resource is added for you: the Marketplace adds it as `/local/community/pricetide-card/pricetide-card.js`, and HACS, before Home Assistant 2026.11, as `/hacsfiles/pricetide-card/pricetide-card.js`.
+Both the Marketplace and HACS install the latest release. The resource is added for you: the Marketplace adds it as `/local/community/pricetide-card/pricetide-card.js`, and HACS, before Home Assistant 2026.11, as `/hacsfiles/pricetide-card/pricetide-card.js`.
 
 ### Manual
 
