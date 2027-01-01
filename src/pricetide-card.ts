@@ -3,7 +3,7 @@ import type { CardConfig, Day, HomeAssistant, LayoutName } from './types';
 import { GRID, type GridOptions, normalize } from './config';
 import { buildModel, buildStatic, type History, type Model, type Pair, type Static } from './model';
 import { fillPast } from './timeline';
-import { parseUnit } from './adapters';
+import { detect, parseUnit } from './adapters';
 import { loadHistory } from './history';
 import { langOf, say, t } from './i18n';
 import { num, range } from './format';
@@ -14,7 +14,7 @@ import { barsGeom, xOf } from './views/bars';
 import { body, type Ctx, type Detail, type Dial } from './render';
 import { styles } from './styles';
 
-export const VERSION = '0.1.4';
+export const VERSION = '0.1.5';
 
 const VIEW_KEY = 'pricetide-view';
 const chunks: Record<string, Promise<any>> = {};
@@ -27,14 +27,21 @@ let announced = 0;
  * hass object that does not touch the configured entities costs nothing.
  */
 export class PriceTideCard extends HTMLElement {
+  /** Address of this file. Tests replace it. */
+  static base = import.meta.url;
+
+  /**
+   * Address of a lazy chunk: same folder as this file, whatever query string the
+   * Marketplace adds to it, and with the version, so that an update never pairs
+   * the new card with a cached chunk of the previous one.
+   */
+  static url(name: string): string {
+    const here = PriceTideCard.base.split('?')[0];
+    return here.slice(0, here.lastIndexOf('/') + 1) + 'pricetide-' + name + '.js?v=' + VERSION;
+  }
+
   /** Loads a lazy chunk that sits next to this file. Tests replace it. */
-  static load = (name: string): Promise<any> => {
-    // Same folder as this file, whatever query string HACS adds to it.
-    const here = import.meta.url.split('?')[0];
-    return import(
-      /* @vite-ignore */ here.slice(0, here.lastIndexOf('/') + 1) + 'pricetide-' + name + '.js'
-    );
-  };
+  static load = (name: string): Promise<any> => import(/* @vite-ignore */ PriceTideCard.url(name));
 
   /** Set to "grid" by Home Assistant when the dashboard fixes the card height. */
   layout?: string;
@@ -84,14 +91,27 @@ export class PriceTideCard extends HTMLElement {
     this.attachShadow({ mode: 'open' });
   }
 
-  static getStubConfig(hass?: HomeAssistant): Partial<CardConfig> {
-    const ids = Object.keys((hass && hass.states) || {});
-    const hit = ids.find((id) => hass!.states[id].attributes.price_00h !== undefined);
-    return { entity: hit || 'sensor.pvpc' };
+  /** Card configuration for an entity that is a price sensor beyond doubt. */
+  static suggest(hass: HomeAssistant | undefined, id: string): Partial<CardConfig> | undefined {
+    const adapter = id.startsWith('sensor.') ? detect(hass && hass.states[id]) : undefined;
+    return adapter && (adapter === 'pvpc' ? { entity: id } : { entity: id, adapter });
   }
 
-  static getConfigElement(): HTMLElement {
-    PriceTideCard.chunk('editor');
+  static getStubConfig(hass?: HomeAssistant): Partial<CardConfig> {
+    const states = (hass && hass.states) || {};
+    const ids = Object.keys(states);
+    const pick = (adapter?: string): Partial<CardConfig> | undefined =>
+      ids
+        .map((id) => PriceTideCard.suggest(hass, id))
+        .find((c) => c && (c.adapter || 'pvpc') === (adapter || c.adapter || 'pvpc'));
+    const old = ids.find((id) => states[id].attributes.price_00h !== undefined);
+    // The PVPC sensor first, then any sensor of its integration, then another provider.
+    return pick('pvpc') || (old ? { entity: old } : pick()) || { entity: 'sensor.pvpc' };
+  }
+
+  /** The editor is created once its chunk has defined the element. */
+  static async getConfigElement(): Promise<HTMLElement> {
+    await PriceTideCard.chunk('editor');
     return document.createElement('pricetide-card-editor');
   }
 
@@ -99,7 +119,13 @@ export class PriceTideCard extends HTMLElement {
   static chunk(name: string): Promise<any> {
     return (chunks[name] =
       chunks[name] ||
-      PriceTideCard.load(name).then((mod) => mod.default({ html, svg, nothing, render, onFrame })));
+      PriceTideCard.load(name)
+        .then((mod) => mod.default({ html, svg, nothing, render, onFrame }))
+        .catch((err) => {
+          // A failed load is not kept: the next attempt asks for the file again.
+          delete chunks[name];
+          throw err;
+        }));
   }
 
   setConfig(raw: Partial<CardConfig>): void {
@@ -659,4 +685,8 @@ if (!w.customCards.some((c: any) => c.type === 'pricetide-card'))
     description: 'Electricity price timeline and dial with the best times to run your appliances',
     preview: true,
     documentationURL: 'https://github.com/horizonteroot/pricetide-card',
+    getEntitySuggestion: (hass: HomeAssistant, entityId: string) => {
+      const config = PriceTideCard.suggest(hass, entityId);
+      return config ? { config: { type: 'custom:pricetide-card', ...config } } : null;
+    },
   });

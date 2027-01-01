@@ -4,6 +4,33 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.1.5]
+
+Ready for Home Assistant 2027.1 and for the Marketplace. The card was checked against the 2027.1 beta and needs no change to keep working there.
+
+### Fixed
+
+- The visual editor failed the first time it was opened after loading the page ("el.setConfig is not a function") and worked the second time. The card handed Home Assistant the editor element before the file that defines it had arrived. It now waits for the file.
+- A lazy file that failed to load (a network cut, for example) was remembered as failed until the page was reloaded. The next attempt now asks for it again.
+- After an update the browser could keep the previous `pricetide-detail.js`, `pricetide-dial.js`, `pricetide-editor.js` or `pricetide-heatmap.js` for up to 31 days and run them with the new main file, which can break the card. The main file now asks for them with its version in the address (`?v=0.1.5`), so every update fetches its own files. The file names do not change.
+
+### Added
+
+- Card picker suggestion: when you add a card from an entity, PriceTide is offered for the PVPC sensor and for Nord Pool, ENTSO-e and EPEX Spot price sensors, already set to the right adapter. It is not offered for anything else.
+- `hacs.json` declares Home Assistant 2024.11.0 as the minimum version.
+- Test that feeds the card the way Home Assistant 2027.1 does: a new `hass` object on every state change, with a fixed `states`.
+
+### Changed
+
+- The card offered when it is added without an entity prefers the PVPC sensor to the injection, MAG and OMIE sensors of the same integration, which share its price attributes. Without a PVPC sensor it picks a Nord Pool, ENTSO-e or EPEX Spot sensor with its adapter before falling back to `sensor.pvpc`.
+- README: installation through the Marketplace (Home Assistant 2026.11 or newer), with HACS for earlier versions. The resource address is `/local/community/pricetide-card/pricetide-card.js`.
+- The Validate workflow is named "Marketplace validation".
+
+### When updating
+
+- Nothing to configure. After this update, clear the cache of the browser or of the Home Assistant app once: the files of 0.1.4 were requested without a version and may still be cached. Later updates will not need it.
+- With a manual installation, copy every file of `dist/` as usual.
+
 ## [0.1.4]
 
 Layout fixes after a test on a phone (about 390 px wide, full layout).

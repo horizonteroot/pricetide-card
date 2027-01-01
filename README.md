@@ -2,7 +2,7 @@
 
 # PriceTide
 
-[![HACS](https://img.shields.io/badge/HACS-Custom-41BDF5.svg)](https://hacs.xyz)
+[![Marketplace](https://img.shields.io/badge/Marketplace-Home%20Assistant-41BDF5.svg)](#installation)
 [![CI](https://github.com/horizonteroot/pricetide-card/actions/workflows/ci.yml/badge.svg)](https://github.com/horizonteroot/pricetide-card/actions/workflows/ci.yml)
 [![Validate](https://github.com/horizonteroot/pricetide-card/actions/workflows/validate.yml/badge.svg)](https://github.com/horizonteroot/pricetide-card/actions/workflows/validate.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
@@ -32,19 +32,38 @@ PVPC first, multi-provider, extremely light.
 | ---------------------------------- | ---------------------------------------------------------------- |
 | ![Dial view](docs/images/dial.png) | ![Notice when tomorrow's prices arrive](docs/images/arrival.png) |
 
+## Requirements
+
+Home Assistant 2024.11 or newer.
+
+<!-- ha-marketplace:exclude-start -->
+
 ## Installation
 
-### HACS (custom repository)
+### Marketplace (Home Assistant 2026.11 or newer)
+
+[![Open your Home Assistant instance and open this repository in the Marketplace.](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=horizonteroot&repository=pricetide-card&category=plugin)
+
+The button opens the repository in the Marketplace of your own Home Assistant instance. For now PriceTide is added as a custom repository, which needs an administrator account and GitHub connected in the Marketplace.
+
+1. Press the button, confirm that you want to add the repository and press **Download**.
+2. Reload the browser when the download ends.
+
+Without the button: open **Settings > Marketplace > Add from link** and paste `https://github.com/horizonteroot/pricetide-card`.
+
+### HACS (Home Assistant before 2026.11)
 
 1. Open HACS, then the three-dot menu, then **Custom repositories**.
 2. Add `https://github.com/horizonteroot/pricetide-card` with the type **Dashboard**.
 3. Search for **PriceTide**, download it and reload the browser.
 
-HACS follows the `main` branch. The resource is added for you as `/hacsfiles/pricetide-card/pricetide-card.js`.
+Both the Marketplace and HACS follow the `main` branch. The resource is added for you as `/local/community/pricetide-card/pricetide-card.js`.
 
 ### Manual
 
 Copy every file of `dist/` to `config/www/pricetide-card/` and add `/local/pricetide-card/pricetide-card.js` as a dashboard resource of type **JavaScript module**. The files must stay together: the card loads the other ones from its own folder.
+
+<!-- ha-marketplace:exclude-end -->
 
 ## Configuration
 
@@ -186,6 +205,8 @@ The complete list, with the spending, solar, anomaly and alert options, is in [d
 | `generic`   | Any sensor with a list of prices in an attribute                          |
 
 Attributes, units and the generic adapter are documented in [docs/data-sources.md](docs/data-sources.md).
+
+When you add a card from an entity, Home Assistant suggests PriceTide for the PVPC sensor and for Nord Pool, ENTSO-e and EPEX Spot price sensors, with the adapter already set. Tibber and generic sensors are configured by hand.
 
 ## Scheduling an appliance
 

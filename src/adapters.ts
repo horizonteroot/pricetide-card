@@ -51,6 +51,26 @@ export function parseUnit(unit: string | undefined, fallback = '€'): [number, 
   return [factor, currency];
 }
 
+/**
+ * Adapter of an entity that is a price sensor beyond doubt. Of the PVPC sensors only
+ * the PVPC one has `tariff`: the injection, MAG and OMIE sensors share `price_00h`.
+ * Tibber and generic lists use attribute names that are too common to tell.
+ */
+export function detect(entity: HassEntity | undefined): AdapterName | undefined {
+  const a = (entity && entity.attributes) || {};
+  const first = (k: string): any => (Array.isArray(a[k]) && a[k][0]) || undefined;
+  const d = first('data');
+  return a.price_00h !== undefined && a.tariff !== undefined
+    ? 'pvpc'
+    : first('raw_today')
+      ? 'nordpool'
+      : first('prices_today')
+        ? 'entsoe'
+        : d && (d.price_per_kwh != null || d.price_ct_per_kwh != null)
+          ? 'epex_spot'
+          : undefined;
+}
+
 interface Point {
   t: number;
   e: number;
