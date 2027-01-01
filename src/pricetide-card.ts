@@ -14,7 +14,7 @@ import { barsGeom, xOf } from './views/bars';
 import { body, type Ctx, type Detail, type Dial } from './render';
 import { styles } from './styles';
 
-export const VERSION = '0.1.6';
+export const VERSION = '0.1.7';
 
 const VIEW_KEY = 'pricetide-view';
 const WAITING = html`<style>

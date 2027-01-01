@@ -4,6 +4,16 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.1.7]
+
+### Changed
+
+- README: PriceTide is in the Marketplace catalog, so the installation starts by searching for it; the custom repository steps are gone.
+
+### When updating
+
+- Nothing to configure. The card itself does not change.
+
 ## [0.1.6]
 
 ### Fixed
